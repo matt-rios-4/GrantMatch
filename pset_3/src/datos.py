@@ -83,6 +83,40 @@ def separar_xy(df: pd.DataFrame):
     return df.drop(columns=[C.TARGET]), df[C.TARGET].to_numpy(), df[C.GRUPO].to_numpy()
 
 
+def submuestra_publicaciones(
+    pares: pd.DataFrame, frac: float, semilla: int = C.SEMILLA, max_pares_por_publicacion: int | None = None
+) -> pd.DataFrame:
+    """Submuestra de publicaciones completas (por `work_key`), determinista, para afinar rápido.
+
+    Elige `frac` de las publicaciones: el resultado no depende del orden de las filas y es el
+    mismo para la misma semilla. Una publicación entra con todos sus pares, de modo que
+    GroupKFold por work_key sigue siendo válido.
+
+    `max_pares_por_publicacion` (opcional) acota los grupos gigantes (hasta 8 045 pares): de cada
+    uno se conservan todos los positivos y se completa con negativos al azar (determinista) hasta
+    el tope. Es lo único que parte una publicación, y solo si se pide.
+    """
+    if not 0 < frac <= 1:
+        raise ValueError("frac debe estar en (0, 1]")
+    llaves = np.sort(pares[C.GRUPO].unique())
+    n = max(1, int(round(frac * len(llaves))))
+    elegidas = np.random.default_rng(semilla).permutation(llaves)[:n]
+    sub = pares[pares[C.GRUPO].isin(elegidas)]
+    if max_pares_por_publicacion is not None:
+        if max_pares_por_publicacion < 1:
+            raise ValueError("max_pares_por_publicacion debe ser >= 1")
+        desempate = pd.Series(
+            np.random.default_rng(semilla + 1).random(len(sub)), index=sub.index
+        )
+        # positivos primero (label 1 -> orden 0), luego negativos en orden aleatorio fijo
+        orden = pd.DataFrame({"g": sub[C.GRUPO], "neg": 1 - sub[C.TARGET], "r": desempate})
+        orden = orden.sort_values(["g", "neg", "r"], kind="stable")
+        rango = orden.groupby("g", sort=False).cumcount()
+        conservar = orden.index[rango < max_pares_por_publicacion]
+        sub = sub.loc[sub.index.intersection(conservar)]
+    return sub
+
+
 def cargar_embeddings(tipo: str):
     """Embeddings de 'works' o 'awards': (llaves, matriz float32 n x 384)."""
     ruta = {"works": C.EMB_WORKS, "awards": C.EMB_AWARDS}[tipo]
@@ -283,26 +317,57 @@ def _leer_cache(ruta: Path) -> dict:
     return cache
 
 
+ESTADOS_REINTENTABLES = frozenset({429, 500, 502, 503, 504})
+ESPERA_MAXIMA = 120.0           # tope de un Retry-After, en segundos
+
+
+def _espera(respuesta, intento: int) -> float:
+    """Segundos antes del siguiente intento: el Retry-After del servidor si viene, si no 2**intento."""
+    if respuesta is not None:
+        try:
+            return min(max(float(respuesta.headers.get("Retry-After", "")), 0.0), ESPERA_MAXIMA)
+        except (TypeError, ValueError):
+            pass
+    return float(2 ** intento)
+
+
 def _pedir(ruta_api: str, parametros: dict) -> dict:
-    """GET a OpenAlex con reintentos. Si se acaba el presupuesto diario, falla con un mensaje claro."""
+    """GET a OpenAlex. Reintenta solo 429, 5xx, timeouts, errores de conexión y JSON inválido.
+
+    Respeta `Retry-After`. Un 400/404 u otro 4xx es un error de la consulta: no se reintenta.
+    Un 402/403 (presupuesto diario agotado) tampoco: falla de inmediato con un mensaje claro.
+    """
     mailto = os.getenv("OPENALEX_MAILTO")
     if mailto:
         parametros = {**parametros, "mailto": mailto}
+    ultimo = "sin respuesta"
     for intento in range(INTENTOS_API):
+        respuesta = None
         try:
             respuesta = requests.get(f"{API_OPENALEX}/{ruta_api}", params=parametros, timeout=60)
-        except requests.RequestException:
-            respuesta = None
-        if respuesta is not None and respuesta.status_code == 200:
-            return respuesta.json()
-        if respuesta is not None and respuesta.status_code in (402, 403, 429) and intento >= 2:
-            raise RuntimeError(
-                f"OpenAlex respondió {respuesta.status_code}: probablemente se acabó el presupuesto diario "
-                f"(1000 consultas por IP sin llave). Lo descargado ya quedó en {C.CRUDOS}; vuelve a "
-                f"correr `python -m src.datos` mañana o con otra red y continúa donde se quedó."
-            )
-        time.sleep(2 ** intento)
-    raise RuntimeError(f"OpenAlex no respondió bien a {ruta_api} después de {INTENTOS_API} intentos")
+        except (requests.Timeout, requests.ConnectionError) as error:
+            ultimo = type(error).__name__
+        else:
+            estado = respuesta.status_code
+            if estado == 200:
+                try:
+                    return respuesta.json()
+                except ValueError:
+                    ultimo = "JSON inválido"
+                    respuesta = None
+            elif estado in (402, 403):
+                raise RuntimeError(
+                    f"OpenAlex respondió {estado}: probablemente se acabó el presupuesto diario "
+                    f"(1000 consultas por IP sin llave). Lo descargado ya quedó en {C.CRUDOS}; vuelve a "
+                    f"correr `python -m src.datos` mañana o con otra red y continúa donde se quedó."
+                )
+            elif estado in ESTADOS_REINTENTABLES:
+                ultimo = f"HTTP {estado}"
+            else:
+                raise RuntimeError(f"OpenAlex rechazó la consulta a {ruta_api} (HTTP {estado}); no se reintenta")
+        if intento < INTENTOS_API - 1:
+            time.sleep(_espera(respuesta, intento))
+    raise RuntimeError(f"OpenAlex no respondió bien a {ruta_api} después de {INTENTOS_API} intentos ({ultimo})")
 
 
 def _descargar_textos(llaves, cache: Path, ruta_api: str, campo: str, texto_de) -> pd.DataFrame:
@@ -428,12 +493,35 @@ def _esquema(df: pd.DataFrame) -> pa.Schema:
     return pa.schema(campos)
 
 
-def construir_splits(descargar: bool = True, embeddings: bool = True) -> None:
+def _tiene_texto(ruta: Path) -> bool:
+    """True si el parquet existe y alguna fila trae abstract o descripción."""
+    if not ruta.exists():
+        return False
+    archivo = pq.ParquetFile(ruta)
+    columnas = [c for c in ("work_abstract", "award_description") if c in archivo.schema_arrow.names]
+    for bloque in archivo.iter_batches(batch_size=50_000, columns=columnas):
+        if any(bloque.column(c).null_count < len(bloque) for c in columnas):
+            return True
+    return False
+
+
+def construir_splits(descargar: bool = True, embeddings: bool = True, solo_pares: bool = False) -> None:
     """Escribe `C.PARES_TRAIN`, `C.PARES_TEST` y `C.MANIFEST` (tabla, corte, sha256, filas).
+
+    `solo_pares` (sin textos ni embeddings) se niega a correr si los pares actuales ya traen texto:
+    no pisa una generación completa. El manifest queda con `"solo_pares": true`.
 
     Train/CV = publicaciones 2017-2024, test = 2025; 2026 queda fuera (año incompleto).
     Cada publicación va completa a un solo split (el año decide), así que ninguna aparece en los dos.
     """
+    if solo_pares:
+        descargar = embeddings = False
+        existentes = [r for r in (C.PARES_TRAIN, C.PARES_TEST) if _tiene_texto(r)]
+        if existentes:
+            raise RuntimeError(
+                f"--solo-pares pisaría pares que ya tienen texto ({', '.join(r.name for r in existentes)}). "
+                f"Mueve o borra esos archivos si de verdad quieres regenerarlos sin texto."
+            )
     C.PROCESADOS.mkdir(parents=True, exist_ok=True)
     print("Leyendo la OBT...", flush=True)
     obt = cargar_obt()
@@ -515,6 +603,7 @@ def construir_splits(descargar: bool = True, embeddings: bool = True) -> None:
             "positivos": conteos["test"][1], "publicaciones": len(conteos["test"][2]),
         },
         "sha256_obt_csv": _sha256(C.CSV_OBT),
+        "solo_pares": bool(solo_pares),
         "anios_train": list(C.ANIOS_TRAIN),
         "anio_test": C.ANIO_TEST,
         "negativos_por_positivo": C.NEGATIVOS_POR_POSITIVO,
@@ -532,4 +621,4 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description="Construye los pares, abstracts y embeddings del PSet 3")
     ap.add_argument("--solo-pares", action="store_true", help="sin descargas de OpenAlex ni embeddings")
     args = ap.parse_args()
-    construir_splits(descargar=not args.solo_pares, embeddings=not args.solo_pares)
+    construir_splits(solo_pares=args.solo_pares)

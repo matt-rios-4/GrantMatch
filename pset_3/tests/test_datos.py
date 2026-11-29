@@ -212,3 +212,114 @@ def test_construir_splits_separa_por_anio_y_no_mezcla_publicaciones(tmp_path, mo
     manifest = json.loads(C.MANIFEST.read_text())
     assert {"tabla_origen", "fecha_corte", "sha256", "filas", "positivos", "publicaciones"} <= manifest.keys()
     assert manifest["filas"] == len(train) and manifest["test"]["filas"] == len(test)
+
+
+def _pares_para_submuestra():
+    rng = np.random.default_rng(0)
+    grupos = np.repeat([f"W{i:03d}" for i in range(50)], [200 if i == 0 else 10 for i in range(50)])
+    y = (rng.random(len(grupos)) < 0.2).astype(int)
+    df = pd.DataFrame({C.GRUPO: grupos, "award_key": np.arange(len(grupos)), C.TARGET: y})
+    return df
+
+
+def test_submuestra_publicaciones_es_determinista_y_por_grupos_completos():
+    pares = _pares_para_submuestra()
+    a = datos.submuestra_publicaciones(pares, 0.2, semilla=7)
+    b = datos.submuestra_publicaciones(pares.sample(frac=1, random_state=3), 0.2, semilla=7)
+    assert set(a[C.GRUPO]) == set(b[C.GRUPO])
+    assert a[C.GRUPO].nunique() == 10
+    por_grupo = pares.groupby(C.GRUPO).size()
+    assert (a.groupby(C.GRUPO).size() == por_grupo.loc[a[C.GRUPO].unique()].reindex(a.groupby(C.GRUPO).size().index)).all()
+    otra = datos.submuestra_publicaciones(pares, 0.2, semilla=8)
+    assert set(otra[C.GRUPO]) != set(a[C.GRUPO])
+
+
+def test_submuestra_publicaciones_acota_grupos_gigantes_y_conserva_positivos():
+    pares = _pares_para_submuestra()
+    sub = datos.submuestra_publicaciones(pares, 1.0, semilla=1, max_pares_por_publicacion=30)
+    assert sub.groupby(C.GRUPO).size().max() == 30
+    gigante = pares[pares[C.GRUPO] == "W000"]
+    assert sub.loc[sub[C.GRUPO] == "W000", C.TARGET].sum() == min(30, gigante[C.TARGET].sum())
+    again = datos.submuestra_publicaciones(pares, 1.0, semilla=1, max_pares_por_publicacion=30)
+    assert sorted(sub.index) == sorted(again.index)
+    with pytest.raises(ValueError):
+        datos.submuestra_publicaciones(pares, 0)
+
+
+class _Resp:
+    def __init__(self, estado, cuerpo=None, headers=None, json_valido=True):
+        self.status_code, self._cuerpo, self.headers, self._valido = estado, cuerpo or {}, headers or {}, json_valido
+
+    def json(self):
+        if not self._valido:
+            raise ValueError("json invalido")
+        return self._cuerpo
+
+
+def _servidor(monkeypatch, respuestas):
+    llamadas, esperas = [], []
+
+    def get(*a, **k):
+        llamadas.append(1)
+        r = respuestas[min(len(llamadas) - 1, len(respuestas) - 1)]
+        if isinstance(r, Exception):
+            raise r
+        return r
+
+    monkeypatch.setattr(datos.requests, "get", get)
+    monkeypatch.setattr(datos.time, "sleep", esperas.append)
+    return llamadas, esperas
+
+
+def test_pedir_reintenta_429_5xx_timeout_y_json_invalido_y_respeta_retry_after(monkeypatch):
+    llamadas, esperas = _servidor(monkeypatch, [
+        _Resp(429, headers={"Retry-After": "7"}), _Resp(503), datos.requests.Timeout(),
+        _Resp(200, json_valido=False), _Resp(200, {"ok": 1}),
+    ])
+    assert datos._pedir("works", {}) == {"ok": 1}
+    assert len(llamadas) == 5
+    assert esperas[0] == 7.0
+
+
+@pytest.mark.parametrize("estado", [400, 404])
+def test_pedir_no_reintenta_errores_de_la_consulta(monkeypatch, estado):
+    llamadas, _ = _servidor(monkeypatch, [_Resp(estado)])
+    with pytest.raises(RuntimeError, match="no se reintenta"):
+        datos._pedir("works", {})
+    assert len(llamadas) == 1
+
+
+def test_pedir_se_rinde_tras_los_intentos(monkeypatch):
+    llamadas, _ = _servidor(monkeypatch, [_Resp(500)])
+    with pytest.raises(RuntimeError, match="intentos"):
+        datos._pedir("works", {})
+    assert len(llamadas) == datos.INTENTOS_API
+
+
+def _preparar_procesados(tmp_path, monkeypatch):
+    obt = obt_sintetica()
+    csv = tmp_path / "obt.csv"
+    obt.to_csv(csv, index=False)
+    procesados = tmp_path / "processed"
+    monkeypatch.setattr(C, "CSV_OBT", csv)
+    monkeypatch.setattr(C, "PROCESADOS", procesados)
+    monkeypatch.setattr(C, "PARES_TRAIN", procesados / "pares_train.parquet")
+    monkeypatch.setattr(C, "PARES_TEST", procesados / "pares_test.parquet")
+    monkeypatch.setattr(C, "MANIFEST", procesados / "manifest.json")
+    monkeypatch.setattr(datos, "NEGATIVOS_TIPO", procesados / "negativos_tipo.parquet")
+    return procesados
+
+
+def test_solo_pares_no_pisa_pares_con_texto(tmp_path, monkeypatch):
+    procesados = _preparar_procesados(tmp_path, monkeypatch)
+    datos.construir_splits(solo_pares=True)
+    assert json.loads(C.MANIFEST.read_text())["solo_pares"] is True
+    assert not datos._tiene_texto(C.PARES_TRAIN)
+
+    con_texto = pd.read_parquet(C.PARES_TRAIN)
+    con_texto["work_abstract"] = "algo de texto"
+    con_texto.to_parquet(C.PARES_TRAIN, index=False)
+    antes = C.PARES_TRAIN.read_bytes()
+    with pytest.raises(RuntimeError, match="ya tienen texto"):
+        datos.construir_splits(solo_pares=True)
+    assert C.PARES_TRAIN.read_bytes() == antes
