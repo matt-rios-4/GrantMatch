@@ -1,0 +1,89 @@
+{
+  "criterio": "ap_cv_mean (CV 5 pliegues por work_key, submuestra fija)",
+  "top3": [
+    "mlp_tabular",
+    "hist_gradient_boosting",
+    "lightgbm"
+  ],
+  "top3_tuneable": [
+    "mlp_tabular",
+    "hist_gradient_boosting",
+    "lightgbm"
+  ],
+  "empate_tecnico_3_4": true,
+  "nota": "La diferencia en AP entre el 3.º (lightgbm) y el 4.º (random_forest) es 0.0003, menor que la desviación entre pliegues (0.0057): empate técnico, la selección del 3.º es frágil. Entre el 1.º y el 2.º la diferencia es 0.0079 (std 0.0068).",
+  "ranking": [
+    {
+      "modelo": "mlp_tabular",
+      "familia": "red_neuronal",
+      "ap_cv_mean": 0.41104476660050937,
+      "ap_cv_std": 0.004735369760797941,
+      "p3_cv_mean": 0.36453451551614946,
+      "run_id": "c2e9060b576c474aa5dd05e054f2a611",
+      "tiene_espacio": true
+    },
+    {
+      "modelo": "hist_gradient_boosting",
+      "familia": "boosting",
+      "ap_cv_mean": 0.40312557069290733,
+      "ap_cv_std": 0.006768588253030004,
+      "p3_cv_mean": 0.36423896981211734,
+      "run_id": "6bacbfe13c534a4397e243beba571c90",
+      "tiene_espacio": true
+    },
+    {
+      "modelo": "lightgbm",
+      "familia": "boosting",
+      "ap_cv_mean": 0.40276299853594455,
+      "ap_cv_std": 0.0056774133980720684,
+      "p3_cv_mean": 0.3641967489972556,
+      "run_id": "0dccd4f12d974bea9b5fb3350022b137",
+      "tiene_espacio": true
+    },
+    {
+      "modelo": "random_forest",
+      "familia": "bagging",
+      "ap_cv_mean": 0.402491561098728,
+      "ap_cv_std": 0.004622899487369998,
+      "p3_cv_mean": 0.3584124973611991,
+      "run_id": "8b0c8048b6a7458a97c4e5f2bd33714f",
+      "tiene_espacio": true
+    },
+    {
+      "modelo": "logistica",
+      "familia": "lineal",
+      "ap_cv_mean": 0.3979242894012064,
+      "ap_cv_std": 0.010683787212319837,
+      "p3_cv_mean": 0.359974667511083,
+      "run_id": "3e9b37b2f63b43b0bcb30854defe44da",
+      "tiene_espacio": true
+    },
+    {
+      "modelo": "extra_trees",
+      "familia": "bagging",
+      "ap_cv_mean": 0.39573135395945025,
+      "ap_cv_std": 0.004853885263515059,
+      "p3_cv_mean": 0.35473928646822883,
+      "run_id": "0fb2325a226a4d8b96e245b55635fc04",
+      "tiene_espacio": true
+    },
+    {
+      "modelo": "mlp_embeddings",
+      "familia": "red_neuronal",
+      "ap_cv_mean": 0.39443644289825325,
+      "ap_cv_std": 0.008264803407718731,
+      "p3_cv_mean": 0.3484483850538315,
+      "run_id": "7a2e5b8084d64a8fbb9290ce530d259b",
+      "tiene_espacio": true
+    },
+    {
+      "modelo": "sota_embeddings",
+      "familia": "sota",
+      "ap_cv_mean": 0.2847713385106049,
+      "ap_cv_std": 0.005045698103984324,
+      "p3_cv_mean": 0.2878192949123918,
+      "run_id": "821be037757a479e8afbd077c7c58480",
+      "tiene_espacio": false
+    }
+  ]
+}

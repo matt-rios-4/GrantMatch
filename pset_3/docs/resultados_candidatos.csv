@@ -1,0 +1,13 @@
+modelo,familia,fase,AP train,AP CV (media ± std),brecha AP (train - CV),p@3 CV (media ± std),learning rate,segundos (fit en la submuestra),segundos (CV de 5 pliegues),diagnostico,run_id
+regla_negocio,regla,baseline,0.2544,0.2544 ± 0.0034,-0.0001,0.2615 ± 0.0026,—,0.4,2.3,no aprende de los datos,965eabfaad2c49c993ad8f672609c81e
+dummy_prior,dummy,baseline,0.2012,0.2012 ± 0.0015,0.0,0.2014 ± 0.0049,—,0.8,4.7,no aprende de los datos,9c98101bbd324aedbe6d6b330bd2c44c
+mlp_tabular,red_neuronal,candidato,0.429,0.4110 ± 0.0047,0.0179,0.3645 ± 0.0043,0.001,12.4,73.7,sin sobreajuste,c2e9060b576c474aa5dd05e054f2a611
+hist_gradient_boosting,boosting,candidato,0.4219,0.4031 ± 0.0068,0.0187,0.3642 ± 0.0030,0.1,2.9,13.1,sin sobreajuste,6bacbfe13c534a4397e243beba571c90
+lightgbm,boosting,candidato,0.4226,0.4028 ± 0.0057,0.0199,0.3642 ± 0.0035,0.1,1.7,8.3,sin sobreajuste,0dccd4f12d974bea9b5fb3350022b137
+random_forest,bagging,candidato,0.5253,0.4025 ± 0.0046,0.1228,0.3584 ± 0.0024,—,3.1,11.9,sobreajuste alto,8b0c8048b6a7458a97c4e5f2bd33714f
+logistica,lineal,candidato,0.3999,0.3979 ± 0.0107,0.0019,0.3600 ± 0.0043,—,1.4,8.9,sin sobreajuste,3e9b37b2f63b43b0bcb30854defe44da
+extra_trees,bagging,candidato,0.5289,0.3957 ± 0.0049,0.1332,0.3547 ± 0.0030,—,4.2,16.7,sobreajuste alto,0fb2325a226a4d8b96e245b55635fc04
+mlp_embeddings,red_neuronal,candidato,0.5066,0.3944 ± 0.0083,0.1121,0.3484 ± 0.0059,0.001,37.3,202.3,sobreajuste alto,7a2e5b8084d64a8fbb9290ce530d259b
+sota_embeddings,sota,candidato,0.2847,0.2848 ± 0.0050,-0.0,0.2878 ± 0.0042,—,0.5,3.1,sin sobreajuste,821be037757a479e8afbd077c7c58480
+ablacion_hgb_sin_coseno,boosting,ablacion,0.3216,0.2997 ± 0.0070,0.0219,0.2947 ± 0.0015,0.1,1.6,7.6,sobreajuste moderado,5949e9f07e2246158148375b5d4630f7
+control_sota_tfidf,sota,ablacion,0.2712,0.2722 ± 0.0046,-0.001,0.2721 ± 0.0043,—,20.2,88.7,sin sobreajuste,dc927122eda64f11991980c880133d3d
