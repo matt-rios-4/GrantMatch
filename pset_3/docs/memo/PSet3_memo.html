@@ -1,0 +1,979 @@
+<!doctype html><html lang='es'><head><meta charset='utf-8'><title>PSet 3 GrantMatch</title><style>
+@page { size: A4; margin: 1.3cm 1.5cm 1.3cm 1.5cm; }
+html { font-family: 'Helvetica Neue', Helvetica, Arial, sans-serif; font-size: 9pt; line-height: 1.25; color: #111; }
+body { margin: 0; }
+h1 { font-size: 15pt; margin: 0 0 2pt 0; }
+h2 { font-size: 11.3pt; margin: 9pt 0 3pt 0; border-bottom: 1px solid #888; padding-bottom: 1pt; break-after: avoid; }
+h3 { font-size: 10pt; margin: 6pt 0 2pt 0; break-after: avoid; }
+p { margin: 3pt 0; text-align: justify; }
+ul, ol { margin: 2pt 0 3pt 0; padding-left: 15pt; }
+li { margin: 1pt 0; }
+table { border-collapse: collapse; width: 100%; font-size: 7.4pt; margin: 3pt 0; break-inside: avoid; line-height: 1.2; }
+th, td { border: 0.5px solid #999; padding: 1.4pt 3pt; text-align: left; vertical-align: top; }
+th { background: #e9edf2; }
+td.n, th.n { text-align: right; }
+code { font-family: Menlo, monospace; font-size: 7.8pt; background: #f3f3f3; padding: 0 1pt; }
+.sub { color: #333; font-size: 9pt; margin: 0 0 4pt 0; }
+.fig { margin: 4pt 0; text-align: center; break-inside: avoid; }
+.fig img { max-width: 100%; }
+.fig .cap { font-size: 7.8pt; color: #333; text-align: center; margin-top: 1pt; }
+.row { display: flex; gap: 8pt; align-items: flex-start; margin: 4pt 0; break-inside: avoid; }
+.row > div { flex: 1; min-width: 0; }
+.row img { width: 100%; }
+.anexos { break-before: page; }
+.anexos table { font-size: 7.3pt; }
+</style></head><body><h1>GrantMatch: experimentación y selección del modelo (PSet 3)</h1>
+<p class="sub"><b>Equipo GrantMatch</b> · Ciencia de Datos · 2026-11-29 · Repositorio: <code>https://github.com/matt-rios-4/GrantMatch</code> (carpeta <code>pset_3/</code>, rama <code>pset3/lead</code>) · Evidencia de corridas: <code>pset_3/docs/corridas.csv</code> · Decisión detallada: <code>pset_3/docs/decision_modelo.md</code></p>
+
+<p><strong>Problema.</strong> Dada una publicación, ordenar los awards candidatos y alertar los 3 más probables (clasificador de pares publicación–award). Los positivos son los pares observados en OpenAlex (OBT del PSet 2, snapshot 2026-10-23, sha256 <code>ef2b4387…</code>); los negativos se generan (4 por positivo, mitad al azar y mitad difíciles: mismo país del funder o mismo topic). <strong>Resultado:</strong> el campeón es <code>hist_gradient_boosting</code> tuneado (AP test 0,3939, p@3 test 0,3477), pero <strong>su ventaja sobre LightGBM es un empate técnico</strong>; la elección es de despliegue, no de calidad.</p>
+<h2>1. EDA</h2>
+<p>Train: 804 250 pares, 57 columnas (26 con nulos reales y 34 con algún faltante si se cuentan centinelas <code>-1</code>/<code>UNKNOWN</code>), 39 474 publicaciones (2017–2024), 144 751 awards; 20 % de positivos por construcción (160 850). El test (2025) no se abrió en el EDA. Se usó <strong>Spearman</strong> y no Pearson porque las numéricas tienen colas muy largas y varias son binarias; ninguna variable cruda supera |ρ| = 0,13 con el target (la mayor, <code>funded_outputs_count</code>, 0,122, resulta ser fuga). Atípicos con IQR y Z ≥ 3 (anexo A1): en colas largas el Z subestima (<code>cited_by_count</code>: 9,8 % por IQR, 0,6 % por Z).</p>
+<table>
+<thead>
+<tr>
+<th>Hallazgo</th>
+<th>Evidencia</th>
+<th>Qué cambia en el experimento</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>El techo de p@3 es 0,69</td>
+<td>36,0 % de las publicaciones tiene 1 award, 19,9 % tiene 2, solo 44,1 % tiene ≥ 3; el azar da 0,20</td>
+<td>Los modelos se comparan en [0,20; 0,69]; se reporta AP además de p@3 (el p@3 satura)</td>
+</tr>
+<tr>
+<td>Pocas publicaciones pesan mucho</td>
+<td>Mediana 2 awards, máximo 1 609; el 1 % de las publicaciones concentra el 14,2 % de los positivos</td>
+<td><code>GroupKFold</code> por publicación y tope de 500 pares por publicación en la submuestra de CV</td>
+</tr>
+<tr>
+<td>La popularidad del award es un atajo</td>
+<td>AUC 0,31 en CV y 0,29 en test como puntaje (invertido daría 0,69): un award popular está en 26,5 % de los positivos y 76,3 % de los negativos; <code>funded_outputs_count</code> AUC 0,586 cuenta publicaciones futuras</td>
+<td><code>award_key</code>, <code>funder_award_id</code>, popularidad e historial del award <strong>prohibidos</strong> como features</td>
+</tr>
+<tr>
+<td>El topic del award casi no existe</td>
+<td><code>UNKNOWN</code> en 96,5 % de los awards únicos; solo 4,4 % de los pares tiene topic de award</td>
+<td>La regla de negocio (topic &gt; subfield &gt; field &gt; domain &gt; país) colapsa a "país"; <code>UNKNOWN</code> nunca cuenta como coincidencia</td>
+</tr>
+<tr>
+<td>El texto del award falta</td>
+<td>Abstract en 78,1 % de los pares, pero título de award en 23,0 % y descripción en 17,1 %</td>
+<td>El coseno de embeddings vale en ~23 % de los pares: lleva indicador <code>embeddings_disponibles</code> e imputación con la mediana de train</td>
+</tr>
+<tr>
+<td>Los negativos delatan metadatos</td>
+<td>Con fecha de inicio: 17,8 % de positivos vs 24,0 % de negativos; con topic: 2,4 % vs 5,0 %. Se corrigió un caso previo (topic en 10,3 % de negativos, ahora 5,0 %)</td>
+<td>Features que dependen de fecha o topic traen señal parcialmente artificial: se auditan por tipo de negativo (§2)</td>
+</tr>
+</tbody>
+</table>
+<div class="row">
+<div>
+<p><img src="../figuras/01_spearman_heatmap.png"><div class="cap">Fig. 1. Spearman con el target (muestra de 200 000 pares).</p>
+</div>
+</div>
+<div><img src="../figuras/01_awards_por_publicacion.png"><img src="../figuras/01_cobertura_texto.png"><div class="cap">Fig. 2. Awards por publicación (techo de p@3) y cobertura de texto.</div></div>
+</div>
+<h2>2. Features</h2>
+<p>Una sola preparación para todos los modelos tabulares (<code>src/pipeline.py</code>): <code>construir_features</code> calcula las features <strong>fila a fila, sin estadísticos aprendidos</strong> (por eso no hay fuga al construirlas sobre todo train) y <code>preprocesador()</code> (imputación, one-hot con <code>min_frequency=20</code>, escalado) vive en un <code>Pipeline</code> que se ajusta solo con el pliegue de entrenamiento; los notebooks lo importan. Se verificó que el atajo por pliegue y el preprocesador sobre columnas crudas dan la misma matriz. Se predice "al llegar la publicación y recomendar awards del catálogo": todo insumo existe en ese momento (catálogo del award, registro de OpenAlex de la publicación, encoder MiniLM preentrenado y fijo).</p>
+<table>
+<thead>
+<tr>
+<th>Feature derivada</th>
+<th>Origen (EDA)</th>
+<th>Existe al predecir porque…</th>
+<th>Codificación</th>
+<th>Aporte: ΔAP al quitarla (ablación drop-one, 5 pliegues, HGB default, submuestra 20 %)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>coseno_embeddings</code> + <code>embeddings_disponibles</code></td>
+<td>texto parcial</td>
+<td>ambos textos existen; encoder fijo</td>
+<td>numérica, NaN→mediana train, escalada; indicador 0/1</td>
+<td><strong>+0,108 ± 0,003</strong> (el indicador solo: −0,0004)</td>
+</tr>
+<tr>
+<td><code>pais_funder_en_autores</code></td>
+<td>la regla colapsa a país</td>
+<td>país del funder (catálogo) y afiliaciones (registro)</td>
+<td>binaria 0/1</td>
+<td><strong>+0,060 ± 0,013</strong></td>
+</tr>
+<tr>
+<td><code>mismo_topic/subfield/field/domain</code></td>
+<td>topic <code>UNKNOWN</code></td>
+<td>topics del catálogo y del registro</td>
+<td>binaria; ausencia ≠ coincidencia</td>
+<td>+0,003 ± 0,004 (no distinguible de 0)</td>
+</tr>
+<tr>
+<td><code>anios_desde_inicio_award</code></td>
+<td>cobertura de fechas</td>
+<td>año actual y fecha de inicio del award</td>
+<td>numérica, mediana si falta (~77 %)</td>
+<td>+0,004 ± 0,005 (no distinguible de 0)</td>
+</tr>
+</tbody>
+</table>
+<p>Categóricas (<code>funding_type</code>, 77 % faltante; <code>work_type</code>): <code>desconocido</code> + one-hot; categorías con &lt; 20 pares van a "infrecuente", que también recibe las nuevas en inferencia. <strong>Prueba de no fuga.</strong> (i) Una celda de <code>02_features</code> verifica que ninguna columna prohibida está en la lista de features. (ii) <code>funded_outputs_count</code> y la popularidad, si se colaran, darían AP 0,345 y 0,370 (invertida), bien por encima de la mejor feature legítima (0,282): por eso están fuera. (iii) <strong>Matiz honesto:</strong> <code>pais_funder_en_autores</code> aporta +0,060 pero no discrimina los negativos difíciles, que se construyen eligiendo awards del país de algún autor: vale 1 en 96,9 % de ellos, 86,9 % de los positivos y 22,8 % de los negativos al azar (anexo A2). Su aporte viene de separar los negativos al azar; frente a los difíciles es casi inútil, y esa parte del problema la resuelve el coseno.</p>
+<h2>3. Preparación y validación</h2>
+<ul>
+<li><strong>División.</strong> Temporal, única: train/CV = publicaciones 2017–2024 (804 250 pares); <strong>test = 2025</strong> (143 960 pares, 28 792 positivos, 7 795 publicaciones), que predice el futuro como en producción y solo se usa una vez (<code>05_seleccion</code>, con el hash del archivo verificado contra el manifest). Cada publicación va completa a un solo split; 2026 se excluye por incompleto.</li>
+<li><strong>Esquema de CV.</strong> <code>GroupKFold(5)</code> por <code>work_key</code>: en producción llegan publicaciones nuevas con su lista completa de candidatos, y es el único esquema donde el p@3 por publicación tiene sentido. No se usa <code>TimeSeriesSplit</code>: el corte temporal ya separa el test y, dentro de train, lo que debe quedar junto es cada publicación con todos sus pares. Para comparar candidatos y tunear se fijó <strong>una submuestra</strong> (20 % de las publicaciones completas, 159 650 pares, 7 895 publicaciones, tope 500 pares por publicación, semilla 42) con <strong>los mismos 5 pliegues guardados</strong> (<code>pliegues_cv.parquet</code>) en 03, 04 y 05. Contraste con CV aleatoria en §7.</li>
+<li><strong>Métricas.</strong> <em>Técnica, igual para todos:</em> average precision (AP), robusta a la prevalencia de 20 % (azar = 0,20), y p@3 por publicación. <em>De negocio:</em> p@3 es la métrica operativa (las 3 alertas del PSet 1) y, para reflejar el error más caro (un award financiador que no se alerta, FN), el <strong>costo esperado en USD</strong> con FP = USD 2 (≈ 5 min de revisión a USD 25/h) y FN = USD 20 (≈ 1 h de rastreo), ratio 10:1. <strong>Estos costos son supuestos del equipo, no medidos</strong> (los PSet 1 y 2 no traen cifras); por eso se reporta sensibilidad (§7). La métrica no se cambió durante el experimento.</li>
+</ul>
+<h2>4. Diseño experimental</h2>
+<div class="row">
+<div>
+<p><strong>109 corridas</strong> en el experimento <code>grantmatch</code> (todas exportadas a <code>docs/corridas.csv</code>, sin corridas de prueba):</p>
+<table>
+<thead>
+<tr>
+<th>Fase</th>
+<th>Corridas</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>baseline</code> (dummy, regla de negocio)</td>
+<td>2</td>
+</tr>
+<tr>
+<td><code>candidato</code> (8 modelos + LLM)</td>
+<td>9</td>
+</tr>
+<tr>
+<td><code>ablacion</code> (HGB sin coseno, SOTA con TF-IDF, CV aleatoria)</td>
+<td>3</td>
+</tr>
+<tr>
+<td><code>tuning</code> (3 padres + 3 × 30 hijas anidadas)</td>
+<td>93</td>
+</tr>
+<tr>
+<td><code>final</code> (campeón y challenger)</td>
+<td>2</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Qué registra cada corrida</strong> (solo a través de <code>src/tracking.py</code>): <em>parámetros</em> (hiperparámetros completos y <code>random_state</code>, esquema de CV, supuestos de costo); <em>datos</em> (tabla <code>OBT.OBT_AWARD_WORK</code>, fecha de corte 2026-10-23, nº de filas, hash sha256 de los pares y del CSV de la OBT, hash del test en las finales); <em>métricas</em> (AP y p@3 de train, media, std y cada pliegue de CV, brecha, segundos de fit y de CV, y en las finales test, costo y umbral); <em>tags</em> (<code>fase</code>, <code>familia</code>, <code>git_commit</code> del árbol limpio, <code>rol_modelo</code>); <em>artefacto</em> (pipeline entrenado con <code>mlflow.sklearn.log_model</code>, firma e <code>input_example</code>; <code>extra_pip_requirements</code> para reconstruir el entorno). El ganador se reproduce desde <code>models:/grantmatch-modelo@champion</code> con |Δ| = 0.</p>
+<p>El preprocesamiento es idéntico para todos; las dos redes y el SOTA difieren solo en la entrada (§5). El LLM se evalúa aparte, sobre las mismas filas.</p>
+</div>
+<div><img src="../figuras/mlflow_comparacion_compacta.png"><div class="cap">Fig. 3. Captura de la UI de MLflow (2.17): comparación de las corridas <code>final</code> de campeón y challenger. La captura completa y la de los 3 padres de tuning están en el anexo A5.</div>
+</div>
+</div>
+<h2>5. Resultados: línea base y candidatos</h2>
+<p>Todos con hiperparámetros por defecto, misma preparación, mismos pliegues y misma métrica (<code>s fit</code>: segundos de ajuste en la submuestra; <code>s CV</code>: 5 pliegues; LR: tasa de aprendizaje por defecto). La brecha es AP train − AP CV.</p>
+<table>
+<thead>
+<tr>
+<th>Modelo</th>
+<th>Familia / fase</th>
+<th>AP train</th>
+<th>AP CV (media ± std)</th>
+<th>Brecha</th>
+<th>p@3 CV</th>
+<th>LR</th>
+<th>s fit</th>
+<th>s CV</th>
+<th>Diagnóstico</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>regla_negocio</code></td>
+<td>regla / baseline</td>
+<td>0,2544</td>
+<td>0,2544 ± 0,0034</td>
+<td>-0,000</td>
+<td>0,2615 ± 0,0026</td>
+<td>—</td>
+<td>0,5</td>
+<td>3</td>
+<td>no aprende de los datos</td>
+</tr>
+<tr>
+<td><code>dummy_prior</code></td>
+<td>dummy / baseline</td>
+<td>0,2012</td>
+<td>0,2012 ± 0,0015</td>
+<td>+0,000</td>
+<td>0,2014 ± 0,0049</td>
+<td>—</td>
+<td>0,9</td>
+<td>5</td>
+<td>no aprende de los datos</td>
+</tr>
+<tr>
+<td><code>mlp_tabular</code></td>
+<td>red_neuronal / candidato</td>
+<td>0,4290</td>
+<td>0,4110 ± 0,0047</td>
+<td>+0,018</td>
+<td>0,3645 ± 0,0043</td>
+<td>0,001</td>
+<td>20,7</td>
+<td>124</td>
+<td>sin sobreajuste</td>
+</tr>
+<tr>
+<td><code>hist_gradient_boosting</code></td>
+<td>boosting / candidato</td>
+<td>0,4219</td>
+<td>0,4031 ± 0,0068</td>
+<td>+0,019</td>
+<td>0,3642 ± 0,0030</td>
+<td>0,1</td>
+<td>3,0</td>
+<td>14</td>
+<td>sin sobreajuste</td>
+</tr>
+<tr>
+<td><code>lightgbm</code></td>
+<td>boosting / candidato</td>
+<td>0,4226</td>
+<td>0,4028 ± 0,0057</td>
+<td>+0,020</td>
+<td>0,3642 ± 0,0035</td>
+<td>0,1</td>
+<td>1,5</td>
+<td>8</td>
+<td>sin sobreajuste</td>
+</tr>
+<tr>
+<td><code>random_forest</code></td>
+<td>bagging / candidato</td>
+<td>0,5253</td>
+<td>0,4025 ± 0,0046</td>
+<td>+0,123</td>
+<td>0,3584 ± 0,0024</td>
+<td>—</td>
+<td>2,7</td>
+<td>11</td>
+<td>sobreajuste alto</td>
+</tr>
+<tr>
+<td><code>logistica</code></td>
+<td>lineal / candidato</td>
+<td>0,3999</td>
+<td>0,3979 ± 0,0107</td>
+<td>+0,002</td>
+<td>0,3600 ± 0,0043</td>
+<td>—</td>
+<td>1,4</td>
+<td>10</td>
+<td>sin sobreajuste</td>
+</tr>
+<tr>
+<td><code>extra_trees</code></td>
+<td>bagging / candidato</td>
+<td>0,5289</td>
+<td>0,3957 ± 0,0049</td>
+<td>+0,133</td>
+<td>0,3547 ± 0,0030</td>
+<td>—</td>
+<td>3,4</td>
+<td>13</td>
+<td>sobreajuste alto</td>
+</tr>
+<tr>
+<td><code>mlp_embeddings</code></td>
+<td>red_neuronal / candidato</td>
+<td>0,5066</td>
+<td>0,3944 ± 0,0083</td>
+<td>+0,112</td>
+<td>0,3484 ± 0,0059</td>
+<td>0,001</td>
+<td>103,9</td>
+<td>378</td>
+<td>sobreajuste alto</td>
+</tr>
+<tr>
+<td><code>sota_embeddings</code></td>
+<td>sota / candidato</td>
+<td>0,2847</td>
+<td>0,2848 ± 0,0050</td>
+<td>-0,000</td>
+<td>0,2878 ± 0,0042</td>
+<td>—</td>
+<td>0,7</td>
+<td>4</td>
+<td>sin sobreajuste</td>
+</tr>
+<tr>
+<td><code>ablacion_hgb_sin_coseno</code></td>
+<td>boosting / ablacion</td>
+<td>0,3216</td>
+<td>0,2997 ± 0,0070</td>
+<td>+0,022</td>
+<td>0,2947 ± 0,0015</td>
+<td>0,1</td>
+<td>2,4</td>
+<td>13</td>
+<td>sobreajuste moderado</td>
+</tr>
+<tr>
+<td><code>control_sota_tfidf</code></td>
+<td>sota / ablacion</td>
+<td>0,2712</td>
+<td>0,2722 ± 0,0046</td>
+<td>-0,001</td>
+<td>0,2721 ± 0,0043</td>
+<td>—</td>
+<td>20,5</td>
+<td>88</td>
+<td>sin sobreajuste</td>
+</tr>
+</tbody>
+</table>
+<div class="fig"><img src="../figuras/03_ap_p3_cv.png" style="width:49%"><img src="../figuras/03_brecha_train_cv.png" style="width:49%"><div class="cap">Fig. 4. AP y p@3 de CV (media ± std) y brecha train–CV por modelo.</div></div>
+
+<ul>
+<li><strong>Línea base.</strong> La ingenua (<code>dummy_prior</code>, AP 0,201 = prevalencia) fija el piso. La de negocio es la regla de recomendación del PSet 1 (mismo topic &gt; subfield &gt; field &gt; domain &gt; país); como el topic casi no existe (§1), equivale a "mismo país" y llega a 0,254. <strong>Todos los candidatos superan a las dos</strong>; el más débil, <code>sota_embeddings</code> (solo el coseno), llega a 0,285.</li>
+<li><strong>Sobreajuste, con números.</strong> <code>random_forest</code>, <code>extra_trees</code> y <code>mlp_embeddings</code> (768 columnas de interacción) tienen brecha de 0,11–0,13: memorizan; su AP de CV queda por debajo del de boosting. La regresión logística no sobreajusta (0,002) pero se queda en 0,398: poca capacidad. Boosting y <code>mlp_tabular</code> están en 0,018–0,020.</li>
+<li><strong>El coseno es lo que importa.</strong> Quitarlo baja a HGB de 0,403 a 0,300; reemplazar embeddings por TF-IDF baja el SOTA de 0,285 a 0,272.</li>
+<li><strong>Empate entre los cuatro primeros.</strong> Los cuatro mejores (MLP, HGB, LightGBM, RF) quedan a menos de 0,009 de AP, con std entre pliegues de 0,005–0,007. El 3.º (LightGBM) supera al 4.º (RF) por 0,0003: <strong>empate técnico y corte frágil</strong>. Se mantuvo el criterio fijado antes (top-3 por AP) sin reabrirlo; RF ya tenía brecha 0,12 y el p@3 más bajo de los cuatro.</li>
+<li><strong>LLM por prompting (zero-shot, Claude Haiku).</strong> En 300 publicaciones con las mismas filas, el LLM obtiene AP 0,486 y p@3 0,412, frente a 0,421 y 0,328 de LightGBM (el mejor entrenable en esa muestra), a USD 0,072 (anexo A4). Rinde más, pero <strong>no puede ser campeón</strong>: no es un <code>Pipeline</code> registrable, depende de una API externa, cuesta y tarda por llamada, solo se evaluó en una muestra y no pasó por la CV ni el test. Queda como línea para el PSet 4 (reordenar con el LLM los candidatos del modelo).</li>
+</ul>
+<h2>6. Tuning</h2>
+<p><strong>Método.</strong> Búsqueda aleatoria (<code>ParameterSampler</code>, semilla 42) de <strong>30 configuraciones por modelo</strong> para los 3 mejores candidatos (<code>mlp_tabular</code>, <code>hist_gradient_boosting</code>, <code>lightgbm</code>), sobre la misma submuestra y los mismos 5 pliegues; cada configuración es una corrida hija anidada de un padre por modelo (90 hijas). Se eligió aleatoria sobre exhaustiva porque los espacios tienen 5–8 dimensiones mezclando escalas; se justifica la escala de cada rango: <strong>log</strong> para tasas, regularización y tamaños enteros (árboles, hojas, épocas, <code>min_samples_leaf</code>), <strong>uniforme</strong> para rangos acotados a menos de un orden de magnitud (<code>subsample</code>, <code>colsample_bytree</code>, <code>max_features</code>). Sin parada temprana interna: su 10 % de validación al azar mezclaría pares de la misma publicación, así que el número de árboles o épocas se tunea directamente. Criterio de mejora (fijado antes): Δ debe superar la mayor std entre pliegues del default o del tuneado, por separado en AP y p@3.</p>
+<table>
+<thead>
+<tr>
+<th>Modelo</th>
+<th>Espacio (30 configuraciones por muestreo aleatorio, semilla 42)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>mlp_tabular</code></td>
+<td>hidden_layer_sizes (32,), (64,), (64, 32), (128, 64) (categórica); alpha [1e-05, 1] (log); learning_rate_init [0,0001, 0,01] (log); max_iter [20, 200] (log (entera)); batch_size 64, 128, 256 (categórica)</td>
+</tr>
+<tr>
+<td><code>hist_gradient_boosting</code></td>
+<td>learning_rate [0,01, 0,3] (log); max_iter [50, 800] (log (entera)); max_leaf_nodes [4, 128] (log (entera)); min_samples_leaf [5, 500] (log (entera)); l2_regularization [0,0001, 10] (log); max_features [0,3, 1] (uniforme)</td>
+</tr>
+<tr>
+<td><code>lightgbm</code></td>
+<td>learning_rate [0,01, 0,3] (log); n_estimators [50, 800] (log (entera)); num_leaves [4, 128] (log (entera)); min_child_samples [5, 500] (log (entera)); subsample [0,5, 1] (uniforme); colsample_bytree [0,3, 1] (uniforme); reg_lambda [0,001, 10] (log); reg_alpha [0,001, 1] (log)</td>
+</tr>
+</tbody>
+</table>
+<table>
+<thead>
+<tr>
+<th>Modelo</th>
+<th>Configs</th>
+<th>AP default</th>
+<th>AP mejor</th>
+<th>Δ AP</th>
+<th>Umbral (máx std)</th>
+<th>Veredicto AP</th>
+<th>Δ p@3</th>
+<th>AP mediana / mín. de las 30</th>
+<th>Brecha def. → tun.</th>
+<th>s fit def. → tun.</th>
+<th>Run padre</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>mlp_tabular</code></td>
+<td>30</td>
+<td>0,4110 ± 0,0047</td>
+<td>0,4138 ± 0,0047</td>
+<td>+0,0027</td>
+<td>0,0047</td>
+<td>dentro del ruido</td>
+<td>-0,0010</td>
+<td>0,4079 / 0,3755</td>
+<td>0,018 → 0,011</td>
+<td>20,7 → 26,5</td>
+<td><code>f500254f</code></td>
+</tr>
+<tr>
+<td><code>hist_gradient_boosting</code></td>
+<td>30</td>
+<td>0,4031 ± 0,0068</td>
+<td>0,4179 ± 0,0072</td>
+<td>+0,0148</td>
+<td>0,0072</td>
+<td><strong>mejora</strong></td>
+<td>-0,0003</td>
+<td>0,4071 / 0,3613</td>
+<td>0,019 → 0,029</td>
+<td>3,0 → 12,0</td>
+<td><code>a1659517</code></td>
+</tr>
+<tr>
+<td><code>lightgbm</code></td>
+<td>30</td>
+<td>0,4028 ± 0,0057</td>
+<td>0,4162 ± 0,0056</td>
+<td>+0,0134</td>
+<td>0,0057</td>
+<td><strong>mejora</strong></td>
+<td>-0,0005</td>
+<td>0,4102 / 0,3641</td>
+<td>0,020 → 0,015</td>
+<td>1,5 → 2,4</td>
+<td><code>105999d5</code></td>
+</tr>
+</tbody>
+</table>
+<div class="fig"><img src="../figuras/04_default_vs_tuneado.png" style="width:49%"><img src="../figuras/04_ap_vs_hiperparametro.png" style="width:49%"><div class="cap">Fig. 5. Izquierda: default vs mejor tuneado (AP y p@3, ± std). Derecha: AP de las 30 configuraciones frente a la tasa de aprendizaje (escala log); estrella = mejor, banda = default ± std.</div></div>
+
+<ul>
+<li><strong>HGB (+0,0148) y LightGBM (+0,0134) mejoran</strong> el AP porque superan su std entre pliegues (0,0072 y 0,0057); <strong>el MLP (+0,0027) no mejora</strong> (dentro del ruido, 0,0047). <strong>En p@3 ninguno mejora</strong> (Δ ≤ 0,001 en valor absoluto, dentro del ruido): el tuning mejora el ordenamiento global (AP) pero no el top-3 por publicación.</li>
+<li><strong>Sensibilidad.</strong> Los defaults eran razonables y la mediana de las 30 configuraciones queda alrededor de 0,407–0,410, cerca del default (0,403–0,411); el beneficio está en la cola buena del espacio, no en el promedio. Las configuraciones ganadoras bajan la tasa de aprendizaje de HGB a 0,018 (default 0,1) con 695 iteraciones, a costa de más brecha (0,019 → 0,029) y de ~4 veces más tiempo de ajuste (3,0 → 12,0 s). Mejor MLP: <code>learning_rate_init</code> 1,1·10⁻⁴, pegado al borde inferior del rango (10⁻⁴); no se amplió porque el MLP no era el candidato a ganar. Detalle y mejores configuraciones en anexos A3 y A4.</li>
+</ul>
+<h2>7. Decisión</h2>
+<p><strong>Ganador: <code>hist_gradient_boosting</code> (tuneado, config. 5), run <code>c8b890ff52e74715bf1d1ef5ba95b89b</code>, versión 1 de <code>grantmatch-modelo</code>, alias <code>champion</code>.</strong> Segundo: <code>lightgbm</code> (config. 23), run <code>64dd9badb7ab4c7ea8e5cbbc2c96c186</code>, versión 2, alias <code>challenger</code>. Ambos se reentrenaron en todo train (804 250 pares) con la configuración elegida y se evaluaron <strong>una sola vez</strong> en el test 2025.</p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Campeón (HGB)</th>
+<th>Challenger (LightGBM)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>AP CV GroupKFold (media ± std)</td>
+<td>0,4179 ± 0,0072</td>
+<td>0,4162 ± 0,0056</td>
+</tr>
+<tr>
+<td>p@3 CV</td>
+<td>0,3640 ± 0,0031</td>
+<td>0,3636 ± 0,0038</td>
+</tr>
+<tr>
+<td><strong>AP test 2025</strong></td>
+<td><strong>0,3939</strong></td>
+<td>0,3888</td>
+</tr>
+<tr>
+<td><strong>p@3 test 2025</strong></td>
+<td><strong>0,3477</strong></td>
+<td>0,3484</td>
+</tr>
+<tr>
+<td>Fit en todo train / inferencia (s por 1 000 pares)</td>
+<td>63 s / 0,017</td>
+<td>13 s / 0,013</td>
+</tr>
+<tr>
+<td>Costo en test con umbral OOF (USD)</td>
+<td>192 354 (umbral 0,0952)</td>
+<td>192 512 (umbral 0,0862)</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Por qué gana, y por qué no es contundente.</strong> El criterio (AP de CV de las versiones tuneadas) se fijó antes de ver el test. Pareado por pliegue: ΔAP = +0,0017, con desviación de la diferencia de 0,0040 y std entre pliegues de 0,0072; HGB gana 3 de 5 pliegues. En p@3, Δ = +0,0003 (std 0,0038). <strong>La diferencia no supera la variación entre pliegues</strong>; en test HGB gana en AP (+0,005) y pierde en p@3 (−0,0007). Es un empate técnico. El desempate por costo y explicabilidad no contradice el orden pero tampoco lo favorece con claridad: LightGBM entrena 5 veces más rápido, pero exige el paquete <code>lightgbm</code> y <code>libomp</code> del sistema, y HGB no agrega dependencias al servicio del PSet 4. La importancia por permutación (5 pliegues × 3 repeticiones) es casi idéntica (<code>hist_gradient_boosting</code>: coseno_embeddings (0.150), pais_funder_en_autores (0.079), mismo_topic (0.022), authors_count (0.017); <code>lightgbm</code>: coseno_embeddings (0.152), pais_funder_en_autores (0.079), mismo_topic (0.022), authors_count (0.015); caída de AP): ninguno es más interpretable. <code>lightgbm</code> queda de challenger si el costo de entrenamiento pasa a pesar más.</p>
+<p><strong>Test frente a CV.</strong> El AP cae de 0,418 (CV) a 0,394 (test) en los dos modelos (−0,024 y −0,027): el test es un año posterior y más difícil (deriva temporal); al ser la misma caída, no altera la comparación.</p>
+<p><strong>CV aleatoria frente a por grupo</strong> (corrida <code>ablacion</code>, run <code>9b42b448…</code>): AP 0,4213 vs 0,4179 (Δ +0,0033, menor que la std de 0,0072, con signo cambiante entre pliegues): aquí la fuga entre pares de la misma publicación <strong>no infla el AP de forma medible</strong>. El p@3 baja de 0,364 a 0,239 pero <strong>no es comparable</strong>: la CV aleatoria deja ~4 candidatos por publicación y pliegue y el top-3 casi toma toda la lista. Se mantiene GroupKFold por fidelidad a producción, no porque la aleatoria sea "optimista".</p>
+<div class="fig"><img src="../figuras/05_ganador_vs_segundo.png" style="width:100%"><div class="cap">Fig. 6. Campeón frente a segundo: AP y p@3 de CV por pliegue (puntos), e importancia por permutación del campeón.</div></div>
+
+<p><strong>Métrica de negocio y umbral.</strong> Con el umbral que minimiza el costo esperado en los OOF de la CV (no en test), HGB alerta 11,3 pares por publicación con recall 0,885 y precisión 0,288; el costo en test es USD 192 354 (USD 24,7 por publicación: FN 66 380 + FP 125 974).</p>
+<table>
+<thead>
+<tr>
+<th>Política (HGB, test 2025)</th>
+<th>Alertas/pub.</th>
+<th>Precisión</th>
+<th>Recall</th>
+<th>FN</th>
+<th>FP</th>
+<th>Costo test (USD)</th>
+<th>USD/pub.</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>umbral (OOF)</td>
+<td>11,3</td>
+<td>0,288</td>
+<td>0,885</td>
+<td>3 319</td>
+<td>62 987</td>
+<td>192 354</td>
+<td>24,7</td>
+</tr>
+<tr>
+<td>top-3</td>
+<td>3,0</td>
+<td>0,348</td>
+<td>0,282</td>
+<td>20 660</td>
+<td>15 253</td>
+<td>443 706</td>
+<td>56,9</td>
+</tr>
+<tr>
+<td>top-3 y umbral</td>
+<td>2,8</td>
+<td>0,356</td>
+<td>0,275</td>
+<td>20 880</td>
+<td>14 289</td>
+<td>446 178</td>
+<td>57,2</td>
+</tr>
+<tr>
+<td>no alertar nada</td>
+<td>0,0</td>
+<td>0,000</td>
+<td>0,000</td>
+<td>28 792</td>
+<td>0</td>
+<td>575 840</td>
+<td>73,9</td>
+</tr>
+<tr>
+<td>alertar todo</td>
+<td>18,5</td>
+<td>0,200</td>
+<td>1,000</td>
+<td>0</td>
+<td>115 168</td>
+<td>230 336</td>
+<td>29,5</td>
+</tr>
+</tbody>
+</table>
+<p>El top-3 es una política con presupuesto fijo de alertas: con 20 % de positivos y FN diez veces más caro, deja pasar ~3 de cada 4 positivos (recall 0,28) y cuesta 2,3 veces más que el umbral. Combinarlos (~2,8 alertas, precisión 0,356) no mejora el costo. La decisión <strong>es sensible al ratio FN:FP</strong> (anexo A6): por debajo de ~3:1 conviene casi no alertar; desde 5:1 el umbral baja hasta alertar casi todo y, desde 20:1, cuesta casi lo mismo que alertar todo; con ≥ 5:1 el umbral supera siempre al top-3 puro. Antes de operar hay que medir el ratio real.</p>
+<div class="fig"><img src="../figuras/05_costo_vs_umbral.png" style="width:49%"><img src="../figuras/05_curva_pr_test.png" style="width:44%"><div class="cap">Fig. 7. Costo esperado por par frente al umbral (OOF, HGB) para varios ratios FN:FP; curva precisión–recall en test (círculo: umbral OOF; cuadrado: top-3).</div></div>
+
+<h2>8. Limitaciones</h2>
+<ol>
+<li><strong>Hiperparámetros elegidos en el 20 %.</strong> El tuning y la comparación corren en la submuestra (159 650 de 804 250 pares); el reentrenamiento usa la configuración elegida sin volver a buscar. La mejor configuración se escogió con los mismos pliegues con que se reporta su CV: la mejora de HGB (+0,015) es una cota optimista.</li>
+<li><strong>Campeón y challenger no se distinguen</strong> (ΔAP +0,0017 frente a std 0,0072, 3 de 5 pliegues); lo mismo entre el 3.º y el 4.º del ranking de candidatos (0,0003). La selección entre ellos es de despliegue.</li>
+<li><strong>Costos supuestos.</strong> USD 2/20 los fijó el equipo; el umbral y el costo absoluto cambian con el ratio (de USD 53 756 a 217 794 entre 1:1 y 50:1).</li>
+<li><strong>Negativos sintéticos 1:4.</strong> El 20 % de positivos no es la tasa base en producción: precisión, recall y costos absolutos no se extrapolan. Los positivos son solo los observados (un award real no registrado en OpenAlex cuenta como negativo). El 49 % de los negativos son "difíciles" casi solo por país.</li>
+<li><strong>Pistas por construcción.</strong> La vigencia de la mayoría de los awards es inferida (solo 18,1 % de los awards únicos tiene fecha de inicio): el 34,8 % de los negativos de train usa awards cuyo primer positivo observado es posterior al año del par, contra 0 % de los positivos; no hay fuga hacia el test, pero un modelo con año y antigüedad puede explotarla. Además <code>pais_funder_en_autores</code> no separa los negativos difíciles (96,9 % vs 86,9 %).</li>
+<li><strong>Texto y cobertura.</strong> El texto del award falta en ~8 de cada 10 pares (23,0 % con título, 17,1 % con descripción), lo que acota lo que pueden aprender los modelos basados en embeddings.</li>
+<li><strong>Deriva temporal.</strong> AP de CV 0,418 frente a 0,394 en test 2025: hay que reentrenar periódicamente.</li>
+<li><strong>LLM.</strong> Gana en 300 publicaciones (AP 0,486) pero no se evaluó con CV ni test, y no es registrable; la comparación es sobre una muestra pequeña.</li>
+<li><strong>Operativas.</strong> El <code>pyfunc</code> registrado exige <code>float64</code> en enteras y <code>object</code> en texto (se puntúa con <code>mlflow.sklearn.load_model</code>); las corridas son locales (servidor en Docker en la máquina del equipo).</li>
+</ol>
+<div class="anexos">
+<h2>Anexos</h2>
+<h3>A1. EDA complementario</h3>
+<div class="fig"><img src="../figuras/01_boxplots_atipicos.png" style="width:100%"><div class="cap">Boxplots (escala log10) de las numéricas con colas largas.</div>
+</div>
+<div class="row">
+<div>
+<p><img src="../figuras/01_faltantes.png"><div class="cap">Valores faltantes por columna (train).</p>
+</div>
+</div>
+<div><img src="../figuras/01_target_desbalance.png"><img src="../figuras/01_vigencia.png"><div class="cap">Desbalance del target (1:4 por construcción) y vigencia de negativos frente a positivos.</div></div>
+</div>
+<h3>A2. Features: evidencia</h3>
+<div class="fig"><img src="../figuras/02_aporte_features.png" style="width:100%"><div class="cap">AP univariada y ablación drop-one por feature.</div></div>
+<div class="fig"><img src="../figuras/02_ap_por_tipo_negativo.png" style="width:60%"><div class="cap">AP univariada según el tipo de negativo: <code>pais_funder_en_autores</code> rinde contra los negativos al azar, no contra los difíciles.</div></div>
+
+<h3>A3. Mejores configuraciones del tuning y espacios completos</h3>
+<table>
+<thead>
+<tr>
+<th>Modelo</th>
+<th>Config. ganadora</th>
+<th>Hiperparámetros</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>mlp_tabular</code></td>
+<td>4</td>
+<td>alpha=0,01144, batch_size=64, hidden_layer_sizes=[128, 64], learning_rate_init=0,00011, max_iter=67</td>
+</tr>
+<tr>
+<td><code>hist_gradient_boosting</code></td>
+<td>5</td>
+<td>l2_regularization=0,10907, learning_rate=0,01786, max_features=0,34554, max_iter=695, max_leaf_nodes=114, min_samples_leaf=207</td>
+</tr>
+<tr>
+<td><code>lightgbm</code></td>
+<td>23</td>
+<td>colsample_bytree=0,48056, learning_rate=0,09438, min_child_samples=215, n_estimators=233, num_leaves=25, reg_alpha=0,00532, reg_lambda=0,00236, subsample=0,94861</td>
+</tr>
+</tbody>
+</table>
+<table>
+<thead>
+<tr>
+<th>Modelo</th>
+<th>Hiperparámetro</th>
+<th>Rango</th>
+<th>Escala</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>mlp_tabular</code></td>
+<td>hidden_layer_sizes</td>
+<td>(32,), (64,), (64, 32), (128, 64)</td>
+<td>categórica</td>
+</tr>
+<tr>
+<td><code>mlp_tabular</code></td>
+<td>alpha</td>
+<td>[1e-05, 1]</td>
+<td>log</td>
+</tr>
+<tr>
+<td><code>mlp_tabular</code></td>
+<td>learning_rate_init</td>
+<td>[0,0001, 0,01]</td>
+<td>log</td>
+</tr>
+<tr>
+<td><code>mlp_tabular</code></td>
+<td>max_iter</td>
+<td>[20, 200]</td>
+<td>log (entera)</td>
+</tr>
+<tr>
+<td><code>mlp_tabular</code></td>
+<td>batch_size</td>
+<td>64, 128, 256</td>
+<td>categórica</td>
+</tr>
+<tr>
+<td><code>hist_gradient_boosting</code></td>
+<td>learning_rate</td>
+<td>[0,01, 0,3]</td>
+<td>log</td>
+</tr>
+<tr>
+<td><code>hist_gradient_boosting</code></td>
+<td>max_iter</td>
+<td>[50, 800]</td>
+<td>log (entera)</td>
+</tr>
+<tr>
+<td><code>hist_gradient_boosting</code></td>
+<td>max_leaf_nodes</td>
+<td>[4, 128]</td>
+<td>log (entera)</td>
+</tr>
+<tr>
+<td><code>hist_gradient_boosting</code></td>
+<td>min_samples_leaf</td>
+<td>[5, 500]</td>
+<td>log (entera)</td>
+</tr>
+<tr>
+<td><code>hist_gradient_boosting</code></td>
+<td>l2_regularization</td>
+<td>[0,0001, 10]</td>
+<td>log</td>
+</tr>
+<tr>
+<td><code>hist_gradient_boosting</code></td>
+<td>max_features</td>
+<td>[0,3, 1]</td>
+<td>uniforme</td>
+</tr>
+<tr>
+<td><code>lightgbm</code></td>
+<td>learning_rate</td>
+<td>[0,01, 0,3]</td>
+<td>log</td>
+</tr>
+<tr>
+<td><code>lightgbm</code></td>
+<td>n_estimators</td>
+<td>[50, 800]</td>
+<td>log (entera)</td>
+</tr>
+<tr>
+<td><code>lightgbm</code></td>
+<td>num_leaves</td>
+<td>[4, 128]</td>
+<td>log (entera)</td>
+</tr>
+<tr>
+<td><code>lightgbm</code></td>
+<td>min_child_samples</td>
+<td>[5, 500]</td>
+<td>log (entera)</td>
+</tr>
+<tr>
+<td><code>lightgbm</code></td>
+<td>subsample</td>
+<td>[0,5, 1]</td>
+<td>uniforme</td>
+</tr>
+<tr>
+<td><code>lightgbm</code></td>
+<td>colsample_bytree</td>
+<td>[0,3, 1]</td>
+<td>uniforme</td>
+</tr>
+<tr>
+<td><code>lightgbm</code></td>
+<td>reg_lambda</td>
+<td>[0,001, 10]</td>
+<td>log</td>
+</tr>
+<tr>
+<td><code>lightgbm</code></td>
+<td>reg_alpha</td>
+<td>[0,001, 1]</td>
+<td>log</td>
+</tr>
+</tbody>
+</table>
+<h3>A4. LLM frente a los modelos en las mismas 300 publicaciones</h3>
+<table>
+<thead>
+<tr>
+<th>Modelo</th>
+<th>Familia</th>
+<th>AP</th>
+<th>p@3</th>
+<th>Costo (USD, 300 pub.)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>llm-claude-haiku-5-5</code></td>
+<td>sota</td>
+<td>0,4864</td>
+<td>0,4122</td>
+<td>0,072</td>
+</tr>
+<tr>
+<td><code>lightgbm</code></td>
+<td>boosting</td>
+<td>0,4213</td>
+<td>0,3278</td>
+<td>0,000</td>
+</tr>
+<tr>
+<td><code>mlp_tabular</code></td>
+<td>red_neuronal</td>
+<td>0,4176</td>
+<td>0,3289</td>
+<td>0,000</td>
+</tr>
+<tr>
+<td><code>random_forest</code></td>
+<td>bagging</td>
+<td>0,4159</td>
+<td>0,3222</td>
+<td>0,000</td>
+</tr>
+<tr>
+<td><code>hist_gradient_boosting</code></td>
+<td>boosting</td>
+<td>0,4153</td>
+<td>0,3289</td>
+<td>0,000</td>
+</tr>
+<tr>
+<td><code>extra_trees</code></td>
+<td>bagging</td>
+<td>0,4078</td>
+<td>0,3189</td>
+<td>0,000</td>
+</tr>
+<tr>
+<td><code>mlp_embeddings</code></td>
+<td>red_neuronal</td>
+<td>0,3986</td>
+<td>0,3244</td>
+<td>0,000</td>
+</tr>
+<tr>
+<td><code>logistica</code></td>
+<td>lineal</td>
+<td>0,3983</td>
+<td>0,3200</td>
+<td>0,000</td>
+</tr>
+<tr>
+<td><code>ablacion_hgb_sin_coseno</code></td>
+<td>boosting</td>
+<td>0,3070</td>
+<td>0,2956</td>
+<td>0,000</td>
+</tr>
+<tr>
+<td><code>sota_embeddings</code></td>
+<td>sota</td>
+<td>0,2846</td>
+<td>0,2633</td>
+<td>0,000</td>
+</tr>
+<tr>
+<td><code>control_sota_tfidf</code></td>
+<td>sota</td>
+<td>0,2651</td>
+<td>0,2467</td>
+<td>0,000</td>
+</tr>
+<tr>
+<td><code>regla_negocio</code></td>
+<td>regla</td>
+<td>0,2477</td>
+<td>0,2611</td>
+<td>0,000</td>
+</tr>
+<tr>
+<td><code>dummy_prior</code></td>
+<td>dummy</td>
+<td>0,2000</td>
+<td>0,2156</td>
+<td>0,000</td>
+</tr>
+</tbody>
+</table>
+<h3>A5. Capturas de MLflow</h3>
+<div class="fig"><img src="../figuras/mlflow_comparacion_champion_challenger.png" style="width:62%"><div class="cap">Comparación campeón (<code>c8b890ff…</code>) frente a challenger (<code>64dd9bad…</code>). El gráfico de coordenadas paralelas no se renderizó (Chrome headless sin WebGL).</div></div>
+<div class="fig"><img src="../figuras/mlflow_comparacion_tuning_padres.png" style="width:62%"><div class="cap">Comparación de los tres padres de tuning (<code>f500254f…</code>, <code>a1659517…</code>, <code>105999d5…</code>): espacio, mejor configuración y métricas por defecto frente a la mejor.</div></div>
+<div class="fig"><img src="../figuras/mlflow_experimento.png" style="width:80%"><div class="cap">Lista del experimento <code>grantmatch</code> (corridas anidadas colapsadas bajo cada padre de tuning).</div></div>
+
+<h3>A6. Ganador y segundo por pliegue; sensibilidad al costo; CV aleatoria</h3>
+<table>
+<thead>
+<tr>
+<th>Métrica</th>
+<th>Modelo</th>
+<th>Media ± std</th>
+<th>P0</th>
+<th>P1</th>
+<th>P2</th>
+<th>P3</th>
+<th>P4</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>AP</td>
+<td><code>hist_gradient_boosting</code></td>
+<td>0,4179 ± 0,0072</td>
+<td>0,4267</td>
+<td>0,4085</td>
+<td>0,4224</td>
+<td>0,4137</td>
+<td>0,4182</td>
+</tr>
+<tr>
+<td>AP</td>
+<td><code>lightgbm</code></td>
+<td>0,4162 ± 0,0056</td>
+<td>0,4182</td>
+<td>0,4084</td>
+<td>0,4238</td>
+<td>0,4141</td>
+<td>0,4164</td>
+</tr>
+<tr>
+<td>p@3</td>
+<td><code>hist_gradient_boosting</code></td>
+<td>0,3640 ± 0,0031</td>
+<td>0,3642</td>
+<td>0,3599</td>
+<td>0,3620</td>
+<td>0,3680</td>
+<td>0,3658</td>
+</tr>
+<tr>
+<td>p@3</td>
+<td><code>lightgbm</code></td>
+<td>0,3636 ± 0,0038</td>
+<td>0,3614</td>
+<td>0,3593</td>
+<td>0,3635</td>
+<td>0,3694</td>
+<td>0,3646</td>
+</tr>
+</tbody>
+</table>
+<p>Sensibilidad (HGB; umbral reelegido en OOF para cada ratio; costo en test, USD):</p>
+<table>
+<thead>
+<tr>
+<th>FN:FP</th>
+<th>Umbral</th>
+<th>Recall</th>
+<th>Precisión</th>
+<th>Costo umbral</th>
+<th>Costo top-3</th>
+<th>Sin alertas</th>
+<th>Alertar todo</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>1:1</td>
+<td>0,585</td>
+<td>0,08</td>
+<td>0,86</td>
+<td>53 756</td>
+<td>71 826</td>
+<td>57 584</td>
+<td>230 336</td>
+</tr>
+<tr>
+<td>2:1</td>
+<td>0,329</td>
+<td>0,10</td>
+<td>0,71</td>
+<td>105 866</td>
+<td>113 146</td>
+<td>115 168</td>
+<td>230 336</td>
+</tr>
+<tr>
+<td>5:1</td>
+<td>0,187</td>
+<td>0,85</td>
+<td>0,31</td>
+<td>154 194</td>
+<td>237 106</td>
+<td>287 920</td>
+<td>230 336</td>
+</tr>
+<tr>
+<td>10:1</td>
+<td>0,095</td>
+<td>0,88</td>
+<td>0,29</td>
+<td>192 354</td>
+<td>443 706</td>
+<td>575 840</td>
+<td>230 336</td>
+</tr>
+<tr>
+<td>20:1</td>
+<td>0,037</td>
+<td>0,99</td>
+<td>0,22</td>
+<td>208 526</td>
+<td>856 906</td>
+<td>1 151 680</td>
+<td>230 336</td>
+</tr>
+<tr>
+<td>50:1</td>
+<td>0,018</td>
+<td>1,00</td>
+<td>0,22</td>
+<td>217 794</td>
+<td>2 096 506</td>
+<td>2 879 200</td>
+<td>230 336</td>
+</tr>
+</tbody>
+</table>
+<div class="fig"><img src="../figuras/05_cv_aleatoria_vs_grupo.png" style="width:80%"><div class="cap">AP y p@3 por pliegue: GroupKFold frente a KFold aleatoria (campeón).</div></div>
+
+</div></body></html>
