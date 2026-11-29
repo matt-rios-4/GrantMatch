@@ -47,7 +47,7 @@ datos.usar_muestra()                                # True si GRANTMATCH_MUESTRA
 datos.cargar_obt(); datos.columnas_award(obt); datos.columnas_work(obt)
 datos.generar_negativos(obt)                        # DataFrame work_key, award_key, label=0, tipo
 datos.descargar_abstracts(work_keys); datos.descargar_descripciones(award_keys)
-datos.construir_embeddings(pares); datos.construir_splits(descargar=True, embeddings=True)
+datos.construir_embeddings(pares); datos.construir_splits(descargar=True, embeddings=True)  # solo_pares=True se niega a pisar pares con texto
 ```
 
 **Advertencia de memoria.** Los textos pesan más de 1 GB al cargar `pares_train` completo. Si el modelo no usa texto, lee solo las columnas que necesita (`columnas=[...]`) o recorre el parquet por bloques con `pyarrow.parquet.ParquetFile(...).iter_batches`. Los embeddings en columnas anchas pesan unos 300 MB en conjunto.
@@ -56,14 +56,15 @@ datos.construir_embeddings(pares); datos.construir_splits(descargar=True, embedd
 
 - **Cuántos:** `C.NEGATIVOS_POR_POSITIVO = 4`, semilla `C.SEMILLA = 42`. Por construcción, 20 % de las filas son positivas: un ranking al azar da `average precision` y `precision@3` de 0.20.
 - **Un negativo nunca es un award que la publicación ya recibió.**
-- **Vigencia.** Solo el 18 % de los awards trae fechas, así que se infiere una ventana por award: con fechas, `[inicio, fin + 3 años]`; sin ellas, desde 3 años antes de su primera publicación observada hasta 3 años después de la última; sin fin, `inicio + 4 años`. Los positivos caen siempre dentro de la ventana. Para construir el train solo se usan publicaciones hasta 2024; para el test, hasta 2025.
+- **Vigencia.** La mayoría de los awards no trae fechas (PENDIENTE de reconciliar: las cifras de cobertura de fechas (18 %, 82 % y 84 % aparecen en distintos puntos) no coinciden y no se pudieron recalcular sin el CSV de la OBT. Hasta reconciliarlas, tómalas como orden de magnitud (la gran mayoría de los awards no trae fechas).) Se infiere una ventana por award: con fechas, `[inicio, fin + 3 años]`; sin ellas, desde 3 años antes de su primera publicación observada hasta 3 años después de la última; sin fin, `inicio + 4 años`. Los positivos caen siempre dentro de la ventana. **Ventana inferida y pista temporal:** el 34.8 % de los negativos del train usa awards cuyo primer positivo observado (hasta 2024) es posterior al año del par, contra 0 % de los positivos; no hay fuga hacia el test porque la ventana del train no usa 2025, pero `publication_year` combinado con la antigüedad del award puede delatar al negativo. Para construir el train solo se usan publicaciones hasta 2024; para el test, hasta 2025.
 - **Difíciles (49 % de los negativos):** el país del funder está entre los países de los autores, o el award tiene el mismo `topic_key` que la publicación. Solo el 2.4 % de los positivos tiene topic de award, así que el topic pesa `PESO_TEMA = 0.05` de las extracciones: sin eso el 10.3 % de los negativos tenía topic contra 2.4 % de los positivos, y un modelo aprendía "award con topic = negativo". Casi todos los difíciles lo son por el país. Se logró el 98 % de los difíciles pedidos; si una publicación no tiene candidatos difíciles, se completa con azar.
 
 ## 6. Hallazgos del EDA que afectan a los demás roles
 
 1. **Techo de precision@3 = 0.694.** El 36.0 % de las publicaciones tiene 1 award, el 19.9 % tiene 2, el 44.1 % tiene 3 o más. Los modelos se mueven entre 0.20 y 0.69.
 2. **Publicaciones con muchísimos awards.** Mediana de 2, máximo de 1 609. El 1 % de las publicaciones concentra el 14.2 % de los positivos. `GroupKFold` por `work_key` evita que una publicación se parta entre train y validación; considerar pesos por publicación.
-3. **`funded_outputs_count` es fuga. No usarla como feature.** Es el número de publicaciones del award, incluida la de este par y las posteriores. AUC univariado de 0.586 (mediana 25 en positivos contra 16 en negativos); ninguna otra variable pasa de 0.48–0.50. Si se quiere popularidad del award, calcularla solo con años anteriores y dentro de cada fold.
+3. **`funded_outputs_count` es fuga. No usarla como feature.** Es el número de publicaciones del award, incluida la de este par y las posteriores. AUC univariado de 0.586 (mediana 25 en positivos contra 16 en negativos); ninguna otra variable pasa de 0.48–0.50. Tampoco usar la popularidad del award, ni siquiera con años anteriores (ver 3b).
+3b. **La popularidad del award es un atajo medido, no una señal.** Calculada con las publicaciones de cada award da AUC 0.31 en CV y 0.29 en test (menor que 0.5: los negativos usan awards más populares). Un award popular aparece en 26.5 % de los positivos (CV) y 22.6 % (test) contra 76.3 % y 74.9 % de los negativos. **Prohibido como feature:** `award_key`, `funder_award_id` y cualquier popularidad o historial del award, dentro o fuera de un fold. Los modelos deben puntuar el encaje entre la publicación y el award, no qué awards salen como negativos.
 4. **El texto del award casi no existe.** 78.1 % de los pares tiene abstract de la publicación, pero solo 23.0 % tiene título de award y 17.1 % descripción. Solo el 22.8 % de los awards tiene embedding, y los dos lados tienen embedding en el 23.0 % de los pares. Una feature de similitud de embeddings debe llevar un indicador de "award con texto" y un valor neutro cuando falta.
 5. **Colas largas.** `cited_by_count` (asimetría 50.7, 9.8 % de atípicos por IQR, máximo 14 045), `authors_count` (máximo 5 000), `amount_usd` (94.4 % vacío). Usar transformaciones log o por rangos.
 6. **Los negativos no son idénticos a los positivos en metadatos.** Con fecha de inicio: 17.8 % de los positivos contra 24.0 % de los negativos; con descripción: 13.7 % contra 18.8 %; con topic: 2.4 % contra 5.0 %. Los positivos favorecen awards muy productivos, que suelen venir sin fechas ni descripción. Las features que dependen de que el award tenga fecha, descripción o topic (`mismo_topic`, `anios_desde_inicio_award`) tienen una señal parcialmente artificial: mirar su importancia con cuidado y reportarlo como limitación.
@@ -81,7 +82,7 @@ datos.construir_embeddings(pares); datos.construir_splits(descargar=True, embedd
 ## 8. Limitaciones conocidas
 
 - Los positivos son solo los links que OpenAlex registra: un award que financió una publicación sin registro aparece como negativo.
-- La vigencia es inferida para el 82 % de los awards.
+- La vigencia es inferida para la mayoría de los awards (cifra exacta pendiente, ver la sección 5).
 - El texto del award falta en casi 8 de cada 10 pares, lo que acota a los modelos basados en embeddings.
 - La API gratuita de OpenAlex tiene un presupuesto diario por IP; la descarga es reanudable, pero el contenido de OpenAlex puede cambiar con el tiempo.
 - Las pruebas y la generación se corrieron con Python 3.13; el proyecto usa 3.11.
