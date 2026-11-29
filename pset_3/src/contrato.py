@@ -47,5 +47,5 @@ METRICA_NEGOCIO = "p_at_3"
 # MLflow
 EXPERIMENTO = "grantmatch"
 MODELO_REGISTRADO = "grantmatch-modelo"
-FASES = ("baseline", "candidato", "tuning", "final")
+FASES = ("baseline", "candidato", "ablacion", "tuning", "final")
 FAMILIAS = ("dummy", "regla", "lineal", "bagging", "boosting", "red_neuronal", "sota")

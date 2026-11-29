@@ -61,6 +61,49 @@ def validar(modelo, X, y, grupos, n_folds: int = C.N_FOLDS) -> dict:
     return res
 
 
+def evaluar_modelo(modelo, X, y, grupos, pliegues=None) -> dict:
+    """CV con pliegues dados (o GroupKFold por work_key), métricas por pliegue y de train.
+
+    `pliegues` es un arreglo con el número de pliegue de cada fila; así 03, 04 y 05 comparan
+    sobre exactamente las mismas particiones. Devuelve `resultado` (mismas llaves que usa
+    `registrar_corrida`, más las métricas por pliegue y los segundos de CV), `oof` (puntaje fuera
+    de pliegue por fila), `por_fold` (DataFrame) y `final` (modelo ajustado en todo X).
+    """
+    if pliegues is None:
+        pliegues = np.empty(len(y), dtype=int)
+        for k, (_, idx_va) in enumerate(GroupKFold(n_splits=C.N_FOLDS).split(X, y, grupos)):
+            pliegues[idx_va] = k
+    pliegues = np.asarray(pliegues)
+    oof = np.full(len(y), np.nan)
+    por_fold = []
+    inicio_cv = time.perf_counter()
+    for k in np.unique(pliegues):
+        va = np.flatnonzero(pliegues == k)
+        tr = np.flatnonzero(pliegues != k)
+        if set(grupos[tr]) & set(grupos[va]):
+            raise ValueError("Una publicación está a la vez en train y en validación")
+        m = clone(modelo).fit(X.iloc[tr], y[tr])
+        oof[va] = puntuar(m, X.iloc[va])
+        por_fold.append({"pliegue": int(k), **metricas(y[va], oof[va], grupos[va])})
+    segundos_cv = time.perf_counter() - inicio_cv
+    folds = pd.DataFrame(por_fold)
+    resultado = {}
+    for nombre in (C.METRICA_TECNICA, C.METRICA_NEGOCIO):
+        resultado[f"cv_{nombre}_mean"] = float(folds[nombre].mean())
+        resultado[f"cv_{nombre}_std"] = float(folds[nombre].std(ddof=1))
+        for _, f in folds.iterrows():
+            resultado[f"cv_{nombre}_pliegue{int(f['pliegue'])}"] = float(f[nombre])
+    resultado["segundos_cv"] = segundos_cv
+    inicio = time.perf_counter()
+    final = clone(modelo).fit(X, y)
+    resultado["segundos_entrenamiento"] = time.perf_counter() - inicio
+    for k, v in metricas(y, puntuar(final, X), grupos).items():
+        resultado[f"train_{k}"] = v
+    for k in (C.METRICA_TECNICA, C.METRICA_NEGOCIO):
+        resultado[f"brecha_{k}"] = resultado[f"train_{k}"] - resultado[f"cv_{k}_mean"]
+    return {"resultado": resultado, "oof": oof, "por_fold": folds, "final": final}
+
+
 def commit_git() -> str:
     try:
         sha = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=C.RAIZ, text=True).strip()
@@ -119,9 +162,10 @@ def _params_datos(manifest: dict) -> dict:
     return params
 
 
-def configurar_mlflow() -> None:
+def configurar_mlflow(experimento: str | None = None) -> None:
+    """`experimento` solo se usa para pruebas (p. ej. un experimento temporal de desarrollo)."""
     mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI", "http://127.0.0.1:5050"))
-    mlflow.set_experiment(C.EXPERIMENTO)
+    mlflow.set_experiment(experimento or C.EXPERIMENTO)
 
 
 def registrar_corrida(
@@ -136,11 +180,13 @@ def registrar_corrida(
     nested: bool = False,
     guardar_modelo: bool = True,
     extra_pip_requirements: list[str] | None = None,
+    pliegues=None,
+    evaluacion: dict | None = None,
 ) -> tuple[str, dict]:
     """Valida con CV, entrena con todo train, registra la corrida y devuelve (run_id, métricas).
 
     Registra: semilla y parámetros del modelo, procedencia de los datos (tabla, corte, hash del
-    parquet y de la OBT), métricas de train y de CV (media y desviación), segundos de entrenamiento,
+    parquet y de la OBT), métricas de train y de CV (media y desviación, y por pliegue), segundos,
     tags (fase, familia, commit) y el pipeline con firma e input_example. El modelo declara
     `extra_pip_requirements` (por defecto `requisitos_servicio()`) para poder puntuar texto nuevo.
     """
@@ -149,15 +195,9 @@ def registrar_corrida(
     if familia not in C.FAMILIAS:
         raise ValueError(f"familia debe ser una de {C.FAMILIAS}")
 
-    resultado = validar(modelo, X, y, grupos)
-    inicio = time.perf_counter()
-    final = clone(modelo).fit(X, y)
-    resultado["segundos_entrenamiento"] = time.perf_counter() - inicio
-    puntaje_train = puntuar(final, X)
-    for k, v in metricas(y, puntaje_train, grupos).items():
-        resultado[f"train_{k}"] = v
-    for k in (C.METRICA_TECNICA, C.METRICA_NEGOCIO):
-        resultado[f"brecha_{k}"] = resultado[f"train_{k}"] - resultado[f"cv_{k}_mean"]
+    # `evaluacion` (salida de evaluar_modelo) evita repetir la CV cuando el llamador ya la hizo
+    evaluacion = evaluacion or evaluar_modelo(modelo, X, y, grupos, pliegues)
+    resultado, final = evaluacion["resultado"], evaluacion["final"]
 
     manifest = datos.leer_manifest()
     with mlflow.start_run(run_name=nombre, nested=nested) as run:
