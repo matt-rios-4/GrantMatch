@@ -1,0 +1,20 @@
+modelo,hiperparámetro,rango,escala
+mlp_tabular,hidden_layer_sizes,"(32,), (64,), (64, 32), (128, 64)",categórica
+mlp_tabular,alpha,"[1e-05, 1]",log
+mlp_tabular,learning_rate_init,"[0.0001, 0.01]",log
+mlp_tabular,max_iter,"[20, 200]",log (entera)
+mlp_tabular,batch_size,"64, 128, 256",categórica
+hist_gradient_boosting,learning_rate,"[0.01, 0.3]",log
+hist_gradient_boosting,max_iter,"[50, 800]",log (entera)
+hist_gradient_boosting,max_leaf_nodes,"[4, 128]",log (entera)
+hist_gradient_boosting,min_samples_leaf,"[5, 500]",log (entera)
+hist_gradient_boosting,l2_regularization,"[0.0001, 10]",log
+hist_gradient_boosting,max_features,"[0.3, 1]",uniforme
+lightgbm,learning_rate,"[0.01, 0.3]",log
+lightgbm,n_estimators,"[50, 800]",log (entera)
+lightgbm,num_leaves,"[4, 128]",log (entera)
+lightgbm,min_child_samples,"[5, 500]",log (entera)
+lightgbm,subsample,"[0.5, 1]",uniforme
+lightgbm,colsample_bytree,"[0.3, 1]",uniforme
+lightgbm,reg_lambda,"[0.001, 10]",log
+lightgbm,reg_alpha,"[0.001, 1]",log
