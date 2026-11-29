@@ -184,6 +184,7 @@ def registrar_corrida(
     pliegues=None,
     evaluacion: dict | None = None,
     tags_extra: dict | None = None,
+    pyfunc_predict_fn: str | None = None,
 ) -> tuple[str, dict]:
     """Valida con CV, entrena con todo train, registra la corrida y devuelve (run_id, métricas).
 
@@ -191,6 +192,7 @@ def registrar_corrida(
     parquet y de la OBT), métricas de train y de CV (media y desviación, y por pliegue), segundos,
     tags (fase, familia, commit) y el pipeline con firma e input_example. El modelo declara
     `extra_pip_requirements` (por defecto `requisitos_servicio()`) para poder puntuar texto nuevo.
+    `pyfunc_predict_fn` (opcional) fija la función del pyfunc del modelo registrado (p. ej. "predict_proba").
     """
     if fase not in C.FASES:
         raise ValueError(f"fase debe ser una de {C.FASES}")
@@ -218,11 +220,15 @@ def registrar_corrida(
         mlflow.log_metrics(resultado)
         if guardar_modelo:
             ejemplo = _ejemplo_entrada(X)
+            # con pyfunc_predict_fn="predict_proba" el pyfunc devuelve las dos columnas de probabilidad y la
+            # firma las declara; por defecto devuelve la clase y la firma declara el puntaje de la clase 1
+            salida = final.predict_proba(ejemplo) if pyfunc_predict_fn == "predict_proba" else puntuar(final, ejemplo)
             mlflow.sklearn.log_model(
                 final,
                 artifact_path="modelo",
-                signature=infer_signature(ejemplo, puntuar(final, ejemplo)),
+                signature=infer_signature(ejemplo, salida),
                 input_example=ejemplo,
+                **({"pyfunc_predict_fn": pyfunc_predict_fn} if pyfunc_predict_fn else {}),
                 extra_pip_requirements=(
                     requisitos_servicio() if extra_pip_requirements is None else extra_pip_requirements
                 ),
