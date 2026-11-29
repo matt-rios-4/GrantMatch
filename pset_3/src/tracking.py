@@ -5,6 +5,7 @@ pide la rúbrica: parámetros, datos (tabla, corte, hash), métricas de train y 
 (fase, familia, commit) y el pipeline con firma y ejemplo de entrada.
 """
 import os
+import re
 import subprocess
 import time
 
@@ -75,11 +76,47 @@ def _params_planos(modelo) -> dict:
 
 
 def _ejemplo_entrada(X: pd.DataFrame, n: int = 5) -> pd.DataFrame:
-    """MLflow no infiere el tipo de una columna de texto que viene toda en None: se declara str."""
+    """Ejemplo de entrada (y por tanto firma) del modelo registrado.
+
+    - Las columnas de texto se declaran str: MLflow no infiere el tipo de una columna toda en None.
+    - Las columnas enteras se declaran float64: con firma `long` MLflow rechaza un NaN en servicio
+      ("integer column with missing values"), y un campo faltante es un caso normal al puntuar.
+    """
     ejemplo = X.head(n).copy()
     texto = ejemplo.select_dtypes(include="object").columns
     ejemplo[texto] = ejemplo[texto].astype("string")
+    enteras = ejemplo.select_dtypes(include="integer").columns
+    ejemplo[enteras] = ejemplo[enteras].astype("float64")
     return ejemplo
+
+
+# Lo que el artefacto necesita para puntuar texto nuevo: el pipeline calcula el embedding MiniLM.
+PAQUETES_SERVICIO = ("sentence-transformers", "transformers", "torch", "lightgbm")
+
+
+def requisitos_servicio() -> list[str]:
+    """`paquete==versión` de `PAQUETES_SERVICIO`, con las versiones fijadas en requirements.txt."""
+    fijados = {}
+    for linea in (C.RAIZ / "requirements.txt").read_text().splitlines():
+        m = re.match(r"\s*([A-Za-z0-9_.-]+)\s*==\s*([^\s#]+)", linea)
+        if m:
+            fijados[m.group(1).lower()] = m.group(2)
+    faltan = [p for p in PAQUETES_SERVICIO if p not in fijados]
+    if faltan:
+        raise ValueError(f"requirements.txt no fija la versión de {faltan}")
+    return [f"{p}=={fijados[p]}" for p in PAQUETES_SERVICIO]
+
+
+def _params_datos(manifest: dict) -> dict:
+    """Procedencia de los datos: tabla, corte y los dos hashes (parquet de train y CSV de la OBT)."""
+    params = {
+        "datos_tabla": manifest["tabla_origen"],
+        "datos_corte": manifest["fecha_corte"],
+        "datos_hash": manifest["sha256"],
+    }
+    if manifest.get("sha256_obt_csv"):
+        params["datos_hash_obt_csv"] = manifest["sha256_obt_csv"]
+    return params
 
 
 def configurar_mlflow() -> None:
@@ -98,8 +135,15 @@ def registrar_corrida(
     params_extra: dict | None = None,
     nested: bool = False,
     guardar_modelo: bool = True,
+    extra_pip_requirements: list[str] | None = None,
 ) -> tuple[str, dict]:
-    """Valida con CV, entrena con todo train, registra la corrida y devuelve (run_id, métricas)."""
+    """Valida con CV, entrena con todo train, registra la corrida y devuelve (run_id, métricas).
+
+    Registra: semilla y parámetros del modelo, procedencia de los datos (tabla, corte, hash del
+    parquet y de la OBT), métricas de train y de CV (media y desviación), segundos de entrenamiento,
+    tags (fase, familia, commit) y el pipeline con firma e input_example. El modelo declara
+    `extra_pip_requirements` (por defecto `requisitos_servicio()`) para poder puntuar texto nuevo.
+    """
     if fase not in C.FASES:
         raise ValueError(f"fase debe ser una de {C.FASES}")
     if familia not in C.FAMILIAS:
@@ -122,10 +166,10 @@ def registrar_corrida(
             "semilla": C.SEMILLA,
             "n_folds": C.N_FOLDS,
             "esquema_cv": "GroupKFold(work_key)",
-            "datos_tabla": manifest["tabla_origen"],
-            "datos_corte": manifest["fecha_corte"],
-            "datos_hash": manifest["sha256"],
+            **_params_datos(manifest),
             "datos_filas": len(X),
+            "datos_positivos": int(np.sum(y)),
+            "datos_publicaciones": int(pd.Series(grupos).nunique()),
             **_params_planos(modelo),
             **(params_extra or {}),
         })
@@ -137,6 +181,9 @@ def registrar_corrida(
                 artifact_path="modelo",
                 signature=infer_signature(ejemplo, puntuar(final, ejemplo)),
                 input_example=ejemplo,
+                extra_pip_requirements=(
+                    requisitos_servicio() if extra_pip_requirements is None else extra_pip_requirements
+                ),
             )
         return run.info.run_id, resultado
 
@@ -168,9 +215,7 @@ def registrar_externa(
         mlflow.set_tags({"fase": fase, "familia": familia, "git_commit": commit_git(), **(tags_extra or {})})
         mlflow.log_params({
             "semilla": C.SEMILLA,
-            "datos_tabla": manifest["tabla_origen"],
-            "datos_corte": manifest["fecha_corte"],
-            "datos_hash": manifest["sha256"],
+            **_params_datos(manifest),
             "datos_filas": n_filas,
             **(params_extra or {}),
         })
