@@ -5,7 +5,7 @@ import markdown
 
 AQUI = Path(__file__).resolve().parent
 DOCS = AQUI.parent
-SALIDA = DOCS / "PSet3_memo_Cazares_Apellido2.pdf"  # renombrar al ajustar los apellidos
+SALIDA = DOCS / "PSet3_memo_Cazares_Rios_Diaz_Paredes.pdf"
 CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
 
 CSS = """
