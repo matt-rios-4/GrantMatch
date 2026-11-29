@@ -14,8 +14,15 @@ from src import datos, tracking
 
 FRAC = 0.2
 MAX_PARES_POR_PUBLICACION = 500
-RUTA_PLIEGUES = C.PROCESADOS / "pliegues_cv.parquet"
-DIR_OOF = C.PROCESADOS / "oof"
+
+
+def ruta_pliegues():
+    """Con la muestra de desarrollo los pliegues van aparte: nunca pisan los de los datos reales."""
+    return C.PROCESADOS / ("pliegues_cv_muestra.parquet" if datos.usar_muestra() else "pliegues_cv.parquet")
+
+
+def carpeta_oof():
+    return C.PROCESADOS / ("oof_muestra" if datos.usar_muestra() else "oof")
 
 
 def cargar_submuestra(
@@ -44,7 +51,7 @@ def asignar_pliegues(sub: pd.DataFrame, n_folds: int = C.N_FOLDS) -> pd.DataFram
 def cargar_pliegues(sub: pd.DataFrame, ruta=None, guardar: bool = True) -> np.ndarray:
     """Pliegue de cada fila de `sub`. Se fija una vez y se reutiliza: si `ruta` existe se lee y se
     valida contra `sub` (mismas filas); si no, se calcula y se guarda."""
-    ruta = RUTA_PLIEGUES if ruta is None else ruta
+    ruta = ruta_pliegues() if ruta is None else ruta
     if ruta.exists():
         tabla = pd.read_parquet(ruta)
         if len(tabla) != len(sub) or not np.array_equal(tabla["indice"].to_numpy(), sub.index.to_numpy()):
@@ -131,7 +138,7 @@ def evaluar_cv(
             evaluacion=evaluacion,
         )
     if dir_oof is not False:
-        carpeta = DIR_OOF if dir_oof is None else dir_oof
+        carpeta = carpeta_oof() if dir_oof is None else dir_oof
         carpeta.mkdir(parents=True, exist_ok=True)
         pd.DataFrame({"indice": X.index.to_numpy(), "oof": evaluacion["oof"]}).to_parquet(
             carpeta / f"{nombre}.parquet", index=False
