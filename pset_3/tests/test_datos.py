@@ -1,8 +1,5 @@
 """Pruebas de src/datos.py (Rol 1). Usan una OBT sintética de pocas filas: no leen el CSV real."""
 import json
-import os
-
-os.environ["GRANTMATCH_MUESTRA"] = "1"
 
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402

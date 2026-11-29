@@ -1,12 +1,8 @@
-import os
-
 import mlflow
 import numpy as np
 import pytest
 from sklearn.dummy import DummyClassifier
 from sklearn.linear_model import LogisticRegression
-
-os.environ["GRANTMATCH_MUESTRA"] = "1"
 
 from src import contrato as C  # noqa: E402
 from src import datos, pipeline, tracking  # noqa: E402

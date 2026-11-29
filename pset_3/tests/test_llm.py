@@ -6,7 +6,6 @@ import numpy as np
 import pandas as pd
 import pytest
 
-os.environ["GRANTMATCH_MUESTRA"] = "1"
 
 from src import contrato as C  # noqa: E402
 from src import llm  # noqa: E402

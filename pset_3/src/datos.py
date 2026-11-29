@@ -31,11 +31,11 @@ import pyarrow.parquet as pq
 import requests
 
 from src import contrato as C
+from src.texto import MAX_CARACTERES_TEXTO, texto_award, texto_completo, texto_work
 
 # ------------------------------------------------------------------ constantes propias del Rol 1
 API_OPENALEX = "https://api.openalex.org"
 LOTE_API = 100                  # IDs por consulta (máximo de OpenAlex)
-MAX_CARACTERES_TEXTO = 2000     # abstracts y descripciones se recortan: el modelo de embeddings lee ~256 tokens
 GRACIA_ANIOS = 3                # un award sigue "vigente" para publicar 3 años después de su fin
 ANTES_DEL_PRIMER_REGISTRO = 3   # sin fecha de inicio: se supone 3 años antes de su primera publicación
 DURACION_TIPICA = 4             # sin fecha de fin: se supone inicio + 4 años (mediana en la OBT)
@@ -355,12 +355,7 @@ def descargar_descripciones(award_keys) -> pd.DataFrame:
 
 
 # ------------------------------------------------------------------ Rol 1: embeddings
-def _texto_completo(titulo: pd.Series, cuerpo: pd.Series) -> pd.Series:
-    """'título. cuerpo' (lo que exista de los dos); vacío si no hay ninguno."""
-    titulo = titulo.fillna("").astype(str).str.strip()
-    cuerpo = cuerpo.fillna("").astype(str).str.strip()
-    junto = (titulo + ". " + cuerpo).where((titulo != "") & (cuerpo != ""), titulo + cuerpo)
-    return junto.str.slice(0, MAX_CARACTERES_TEXTO)
+_texto_completo = texto_completo  # la receta vive en src/texto.py (la comparten datos y los modelos)
 
 
 def _embeber(textos: pd.Series, ruta: Path, nombre_llave: str) -> None:
@@ -393,8 +388,8 @@ def _embeber(textos: pd.Series, ruta: Path, nombre_llave: str) -> None:
 
 def _embeber_tablas(works: pd.DataFrame, awards: pd.DataFrame) -> None:
     """works indexado por work_key (work_title, work_abstract); awards por award_key (award_title, award_description)."""
-    _embeber(_texto_completo(works["work_title"], works["work_abstract"]), C.EMB_WORKS, "work_key")
-    _embeber(_texto_completo(awards["award_title"], awards["award_description"]), C.EMB_AWARDS, "award_key")
+    _embeber(texto_work(works), C.EMB_WORKS, "work_key")
+    _embeber(texto_award(awards), C.EMB_AWARDS, "award_key")
 
 
 def construir_embeddings(pares: pd.DataFrame) -> None:
