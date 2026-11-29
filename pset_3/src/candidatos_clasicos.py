@@ -1,5 +1,6 @@
 """Baselines fijos y candidatos clásicos para pipeline.modelo y RandomizedSearchCV."""
 import numpy as np
+from scipy.special import expit
 from scipy.stats import loguniform
 from sklearn.base import BaseEstimator, ClassifierMixin
 from sklearn.dummy import DummyClassifier
@@ -24,6 +25,11 @@ class ReglaNegocio(ClassifierMixin, BaseEstimator):
         # Orden de FEATURES_REGLA: topic, subfield, field, domain y país.
         # Cada nivel pesa más que la suma de todos los niveles inferiores.
         return X @ np.array([16, 8, 4, 2, 1]) - 1.5
+
+    def predict_proba(self, X):
+        """Devuelve probabilidades heurísticas sin calibrar y conserva el ranking."""
+        positiva = expit(self.decision_function(X))
+        return np.column_stack((1 - positiva, positiva))
 
     def predict(self, X):
         # Para una predicción binaria se exige al menos una coincidencia temática.
