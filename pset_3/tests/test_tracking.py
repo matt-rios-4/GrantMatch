@@ -1,12 +1,8 @@
-import os
-
 import mlflow
 import numpy as np
 import pytest
 from sklearn.dummy import DummyClassifier
 from sklearn.linear_model import LogisticRegression
-
-os.environ["GRANTMATCH_MUESTRA"] = "1"
 
 from src import contrato as C  # noqa: E402
 from src import datos, pipeline, tracking  # noqa: E402
@@ -49,13 +45,44 @@ def test_registrar_corrida_deja_todo_lo_de_la_rubrica(xyg, tmp_path):
     )
     run = mlflow.get_run(run_id)
     assert {"fase", "familia", "git_commit"} <= run.data.tags.keys()
-    assert {"datos_tabla", "datos_corte", "datos_hash", "semilla"} <= run.data.params.keys()
+    assert {"datos_tabla", "datos_corte", "datos_hash", "semilla", "datos_positivos"} <= run.data.params.keys()
+    manifest = datos.leer_manifest()
+    assert run.data.params["datos_hash"] == manifest["sha256"]
+    if manifest.get("sha256_obt_csv"):
+        assert run.data.params["datos_hash_obt_csv"] == manifest["sha256_obt_csv"]
     for m in ("train_ap", "cv_ap_mean", "cv_ap_std", "segundos_entrenamiento", "brecha_p_at_3"):
         assert m in run.data.metrics
     cargado = mlflow.sklearn.load_model(f"runs:/{run_id}/modelo")
     assert cargado.predict_proba(X.head(3)).shape == (3, 2)
     # el Dummy no ordena: su p@3 en CV queda cerca de la tasa de positivos
     assert res["cv_p_at_3_mean"] == pytest.approx(y.mean(), abs=0.05)
+
+
+def test_requisitos_servicio_toma_las_versiones_de_requirements():
+    reqs = tracking.requisitos_servicio()
+    assert [r.split("==")[0] for r in reqs] == list(tracking.PAQUETES_SERVICIO)
+    assert all("==" in r and r.split("==")[1] for r in reqs)
+
+
+def test_ejemplo_entrada_declara_enteras_como_float64(xyg):
+    X, _, _ = xyg
+    ejemplo = tracking._ejemplo_entrada(X)
+    assert not ejemplo.select_dtypes(include="integer").shape[1]
+    firma = mlflow.models.infer_signature(ejemplo).inputs
+    assert all(c.type.name != "long" for c in firma.inputs)
+
+
+def test_modelo_registrado_declara_requisitos_de_servicio(xyg, tmp_path):
+    X, y, g = xyg
+    mlflow.set_tracking_uri(f"sqlite:///{tmp_path}/mlflow.db")
+    mlflow.set_experiment(C.EXPERIMENTO)
+    run_id, _ = tracking.registrar_corrida(
+        pipeline.modelo(DummyClassifier(strategy="prior")), "dummy", "dummy", "baseline", X, y, g
+    )
+    ruta = mlflow.artifacts.download_artifacts(f"runs:/{run_id}/modelo/requirements.txt")
+    texto = open(ruta).read()
+    for r in tracking.requisitos_servicio():
+        assert r in texto
 
 
 def test_rechaza_fase_desconocida(xyg):

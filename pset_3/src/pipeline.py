@@ -1,7 +1,6 @@
 """Features disponibles al recomendar y pipeline completo de GrantMatch."""
 
 import json
-import os
 from functools import lru_cache
 
 import numpy as np
@@ -11,7 +10,7 @@ from sklearn.impute import SimpleImputer
 from sklearn.pipeline import Pipeline, make_pipeline
 from sklearn.preprocessing import FunctionTransformer, OneHotEncoder, StandardScaler
 
-from src import contrato as C
+from src import texto
 
 NIVELES_TEMA = ["topic_name", "subfield_name", "field_name", "domain_name"]
 FEATURES_REGLA = [
@@ -41,55 +40,6 @@ def _paises_autores(valor: str) -> frozenset[str]:
     if not isinstance(paises, list):
         return frozenset()
     return frozenset(p.strip().upper() for p in paises if isinstance(p, str))
-
-
-@lru_cache(maxsize=2)
-def _leer_embeddings(ruta, llave, firma):
-    """Carga una tabla por entidad. La firma invalida la caché si se vuelve a publicar."""
-    tabla = pd.read_parquet(ruta)
-    columnas = sorted(c for c in tabla if c.startswith("e") and c[1:].isdigit())
-    if not columnas:
-        raise ValueError(f"No hay columnas de embeddings en {ruta}")
-    llaves = pd.Index(tabla[llave].astype("string"))
-    vectores = tabla[columnas].to_numpy(dtype=np.float32, copy=True)
-    normas = np.linalg.norm(vectores, axis=1)
-    validos = llaves.notna() & np.isfinite(normas) & (normas > 0)
-    llaves = llaves[validos]
-    if llaves.has_duplicates:
-        raise ValueError(f"Llaves de embeddings duplicadas en {ruta}")
-    vectores = vectores[validos] / normas[validos, None]
-    return llaves, columnas, vectores
-
-
-def _similitud_embeddings(df: pd.DataFrame) -> tuple[np.ndarray, np.ndarray]:
-    coseno = np.zeros(len(df), dtype=np.float32)
-    disponibles = np.zeros(len(df), dtype=bool)
-    fuentes = [(C.EMB_WORKS, C.LLAVES[0]), (C.EMB_AWARDS, C.LLAVES[1])]
-    if os.getenv("GRANTMATCH_MUESTRA") == "1" or not all(
-        llave in df and ruta.is_file() for ruta, llave in fuentes
-    ):
-        return coseno, disponibles
-
-    tablas = []
-    for ruta, llave in fuentes:
-        estado = ruta.stat()
-        indice, columnas, vectores = _leer_embeddings(
-            ruta, llave, (estado.st_mtime_ns, estado.st_size)
-        )
-        posiciones = indice.get_indexer(df[llave].astype("string"))
-        tablas.append((posiciones, columnas, vectores))
-
-    (work, columnas_work, v_work), (award, columnas_award, v_award) = tablas
-    if columnas_work != columnas_award:
-        raise ValueError("Las tablas de embeddings tienen dimensiones incompatibles")
-    disponibles = (work >= 0) & (award >= 0)
-    pares = np.flatnonzero(disponibles)
-    # Limita las copias de vectores incluso cuando hay cientos de miles de pares.
-    tamano_bloque = 8192
-    for inicio in range(0, len(pares), tamano_bloque):
-        bloque = pares[inicio:inicio + tamano_bloque]
-        coseno[bloque] = np.einsum("ij,ij->i", v_work[work[bloque]], v_award[award[bloque]])
-    return np.clip(coseno, -1, 1), disponibles
 
 
 def _coincidencias(df: pd.DataFrame) -> pd.DataFrame:
@@ -129,26 +79,34 @@ def construir_features(df: pd.DataFrame, *, incluir_embeddings: bool = True) -> 
 
     columnas = FEATURES_NUM_TABULARES
     if incluir_embeddings:
-        coseno, disponibles = _similitud_embeddings(df)
+        # NaN si falta texto en un lado: lo imputa el pipeline con la mediana de train. Se redondea a
+        # 5 decimales: los árboles cortan en valores exactos y el vector de la caché difiere del
+        # calculado al vuelo en ~1e-7; sin redondear, un par en el borde de un corte cambiaría de hoja.
+        coseno = np.round(texto.coseno_par(df).astype(float), 5)
         out["coseno_embeddings"] = coseno
-        out["embeddings_disponibles"] = disponibles.astype(float)
+        out["embeddings_disponibles"] = np.isfinite(coseno).astype(float)
         columnas = FEATURES_NUM
     return out[columnas + FEATURES_CAT]
 
 
-def preprocesador(*, incluir_embeddings: bool = False) -> Pipeline:
+def preprocesador(*, incluir_embeddings: bool = True) -> Pipeline:
+    """Preparación base de todos los modelos tabulares. Recibe columnas crudas.
+
+    `incluir_embeddings=False` existe solo para la ablación "sin coseno de embeddings".
+    """
     numericas = make_pipeline(SimpleImputer(strategy="median", keep_empty_features=True), StandardScaler())
     categoricas = make_pipeline(
         SimpleImputer(strategy="constant", fill_value="desconocido"),
-        OneHotEncoder(handle_unknown="infrequent_if_exist", min_frequency=20),
+        OneHotEncoder(handle_unknown="infrequent_if_exist", min_frequency=20, sparse_output=False),
     )
     columnas = FEATURES_NUM if incluir_embeddings else FEATURES_NUM_TABULARES
     return Pipeline([
         ("features", FunctionTransformer(construir_features, kw_args={"incluir_embeddings": incluir_embeddings})),
+        # denso siempre: HistGradientBoosting y MLP no aceptan sparse (sparse_threshold=0)
         ("columnas", ColumnTransformer([
             ("num", numericas, columnas),
             ("cat", categoricas, FEATURES_CAT),
-        ])),
+        ], sparse_threshold=0)),
     ])
 
 
@@ -159,5 +117,5 @@ def modelo(estimador) -> Pipeline:
     if isinstance(estimador, ReglaNegocio):
         prep = FunctionTransformer(_coincidencias)
     else:
-        prep = preprocesador(incluir_embeddings=True)
+        prep = preprocesador()
     return Pipeline([("prep", prep), ("modelo", estimador)])

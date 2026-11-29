@@ -1,29 +1,52 @@
-"""Baselines fijos y candidatos clásicos para pipeline.modelo y RandomizedSearchCV."""
+"""Baselines fijos y candidatos clásicos para pipeline.modelo y RandomizedSearchCV.
+
+Los candidatos llevan los hiperparámetros por DEFECTO de scikit-learn (solo `random_state`); el
+tuning vive en `espacio`. Escala de cada distribución: log para tasas, regularización y tamaños
+(C, profundidad, hoja mínima); uniforme para rangos acotados a menos de un orden de magnitud
+(n_estimators, max_features). Sin `class_weight`: `ap` y `p_at_3` solo miden el orden.
+"""
 import numpy as np
 from scipy.special import expit
-from scipy.stats import loguniform
+from scipy.stats import loguniform, randint, uniform
 from sklearn.base import BaseEstimator, ClassifierMixin
 from sklearn.dummy import DummyClassifier
 from sklearn.ensemble import ExtraTreesClassifier, RandomForestClassifier
 from sklearn.linear_model import LogisticRegression
-from sklearn.utils.validation import check_is_fitted
+from sklearn.utils.validation import check_array, check_is_fitted, check_X_y
 
 from src import contrato as C
+from src.espacios import loguniform_int
+
+N_FEATURES_REGLA = 5
 
 
 class ReglaNegocio(ClassifierMixin, BaseEstimator):
-    """Prioriza los niveles temáticos más específicos y desempata por país."""
+    """Traducción de la línea base del PSet 1 ("filtro de requisitos + coincidencia explícita de área").
+
+    Aquí el filtro de requisitos es el conjunto de candidatos del par y la coincidencia de área es
+    la coincidencia temática, de más a menos específica (topic > subfield > field > domain), con
+    desempate por país del funder entre los países de los autores. Los pesos 16/8/4/2/1 hacen que
+    cada nivel pese más que la suma de todos los inferiores, o sea un orden lexicográfico. No
+    aprende nada de los datos: `fit` solo registra las clases.
+    """
 
     def fit(self, X, y):
-        _, y = self._validate_data(X, y, dtype=float)
+        X, y = check_X_y(X, y, dtype=float)
+        self._revisar(X)
+        self.n_features_in_ = X.shape[1]
         self.classes_ = np.unique(y)
         return self
 
+    @staticmethod
+    def _revisar(X):
+        if X.shape[1] != N_FEATURES_REGLA:
+            raise ValueError(f"ReglaNegocio espera {N_FEATURES_REGLA} columnas (pipeline.FEATURES_REGLA)")
+
     def decision_function(self, X):
         check_is_fitted(self, "classes_")
-        X = self._validate_data(X, reset=False, dtype=float)
+        X = check_array(X, dtype=float)
+        self._revisar(X)
         # Orden de FEATURES_REGLA: topic, subfield, field, domain y país.
-        # Cada nivel pesa más que la suma de todos los niveles inferiores.
         return X @ np.array([16, 8, 4, 2, 1]) - 1.5
 
     def predict_proba(self, X):
@@ -38,11 +61,10 @@ class ReglaNegocio(ClassifierMixin, BaseEstimator):
 
 def _espacio_bagging() -> dict:
     return {
-        "modelo__n_estimators": [100, 200, 350],
-        "modelo__max_depth": [8, 16, 24, None],
-        "modelo__min_samples_leaf": [2, 5, 10, 25],
-        "modelo__max_features": ["sqrt", 0.5, 1.0],
-        "modelo__class_weight": [None, "balanced"],
+        "modelo__n_estimators": randint(100, 501),
+        "modelo__max_depth": loguniform_int(4, 40),
+        "modelo__min_samples_leaf": loguniform_int(1, 50),
+        "modelo__max_features": uniform(0.2, 0.8),
     }
 
 
@@ -60,24 +82,17 @@ def candidatos() -> dict[str, dict]:
         },
         "logistica": {
             "familia": "lineal",
-            "estimador": LogisticRegression(max_iter=1000, random_state=C.SEMILLA),
-            "espacio": {
-                "modelo__C": loguniform(1e-3, 1e2),
-                "modelo__class_weight": [None, "balanced"],
-            },
+            "estimador": LogisticRegression(random_state=C.SEMILLA),
+            "espacio": {"modelo__C": loguniform(1e-3, 1e2)},
         },
         "random_forest": {
             "familia": "bagging",
-            "estimador": RandomForestClassifier(
-                n_estimators=100, min_samples_leaf=5, random_state=C.SEMILLA, n_jobs=1,
-            ),
+            "estimador": RandomForestClassifier(random_state=C.SEMILLA),
             "espacio": _espacio_bagging(),
         },
         "extra_trees": {
             "familia": "bagging",
-            "estimador": ExtraTreesClassifier(
-                n_estimators=100, min_samples_leaf=5, random_state=C.SEMILLA, n_jobs=1,
-            ),
+            "estimador": ExtraTreesClassifier(random_state=C.SEMILLA),
             "espacio": _espacio_bagging(),
         },
     }

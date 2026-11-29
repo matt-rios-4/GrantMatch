@@ -1,9 +1,5 @@
-import os
-
 import pandas as pd
 import pytest
-
-os.environ["GRANTMATCH_MUESTRA"] = "1"
 
 from src import contrato as C  # noqa: E402
 from src import datos, pipeline  # noqa: E402
