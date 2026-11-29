@@ -8,6 +8,7 @@ import os
 import re
 import subprocess
 import time
+from contextlib import contextmanager
 
 import mlflow
 import numpy as np
@@ -182,6 +183,7 @@ def registrar_corrida(
     extra_pip_requirements: list[str] | None = None,
     pliegues=None,
     evaluacion: dict | None = None,
+    tags_extra: dict | None = None,
 ) -> tuple[str, dict]:
     """Valida con CV, entrena con todo train, registra la corrida y devuelve (run_id, métricas).
 
@@ -201,7 +203,7 @@ def registrar_corrida(
 
     manifest = datos.leer_manifest()
     with mlflow.start_run(run_name=nombre, nested=nested) as run:
-        mlflow.set_tags({"fase": fase, "familia": familia, "git_commit": commit_git()})
+        mlflow.set_tags({"fase": fase, "familia": familia, "git_commit": commit_git(), **(tags_extra or {})})
         mlflow.log_params({
             "semilla": C.SEMILLA,
             "n_folds": C.N_FOLDS,
@@ -226,6 +228,28 @@ def registrar_corrida(
                 ),
             )
         return run.info.run_id, resultado
+
+
+@contextmanager
+def corrida_padre(nombre: str, familia: str, fase: str, params: dict | None = None):
+    """Corrida padre de una búsqueda: las hijas se registran con `registrar_corrida(nested=True)`
+    mientras el bloque está abierto. Devuelve el run_id; las métricas finales van con `resumir_padre`."""
+    if fase not in C.FASES:
+        raise ValueError(f"fase debe ser una de {C.FASES}")
+    if familia not in C.FAMILIAS:
+        raise ValueError(f"familia debe ser una de {C.FAMILIAS}")
+    manifest = datos.leer_manifest()
+    with mlflow.start_run(run_name=nombre) as run:
+        mlflow.set_tags({"fase": fase, "familia": familia, "git_commit": commit_git(), "rol_corrida": "padre"})
+        mlflow.log_params({"semilla": C.SEMILLA, "n_folds": C.N_FOLDS, **_params_datos(manifest), **(params or {})})
+        yield run.info.run_id
+
+
+def resumir_padre(metricas: dict, params: dict | None = None, tags: dict | None = None) -> None:
+    """Registra en la corrida padre activa la mejor configuración y su mejora."""
+    mlflow.log_metrics({k: float(v) for k, v in metricas.items()})
+    mlflow.log_params({k: str(v)[:250] for k, v in (params or {}).items()})
+    mlflow.set_tags({k: str(v) for k, v in (tags or {}).items()})
 
 
 def registrar_externa(

@@ -113,6 +113,8 @@ def evaluar_cv(
     registrar: bool = True,
     guardar_modelo: bool = True,
     dir_oof=None,
+    nested: bool = False,
+    tags_extra: dict | None = None,
 ) -> dict:
     """CV con los pliegues fijos, métrica de train (fit en toda la submuestra) y registro en MLflow.
 
@@ -136,6 +138,8 @@ def evaluar_cv(
             },
             guardar_modelo=guardar_modelo,
             evaluacion=evaluacion,
+            nested=nested,
+            tags_extra=tags_extra,
         )
     if dir_oof is not False:
         carpeta = carpeta_oof() if dir_oof is None else dir_oof
