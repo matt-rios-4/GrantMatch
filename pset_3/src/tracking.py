@@ -139,3 +139,43 @@ def registrar_corrida(
                 input_example=ejemplo,
             )
         return run.info.run_id, resultado
+
+
+def registrar_externa(
+    nombre: str,
+    familia: str,
+    fase: str,
+    metricas_cv: dict,
+    n_filas: int,
+    params_extra: dict | None = None,
+    metricas_extra: dict | None = None,
+    artefactos: list | None = None,
+    tags_extra: dict | None = None,
+    nested: bool = False,
+) -> str:
+    """Registra un modelo que no es un estimador sklearn (p. ej. el LLM con prompting).
+
+    No entrena ni valida: recibe las métricas ya calculadas sobre las filas evaluadas
+    (`ap`, `p_at_3`) y las guarda como `cv_<m>_mean`, igual que `registrar_corrida`, con los
+    mismos tags y parámetros de datos. Los `artefactos` (rutas) se suben a `artefactos/`.
+    """
+    if fase not in C.FASES:
+        raise ValueError(f"fase debe ser una de {C.FASES}")
+    if familia not in C.FAMILIAS:
+        raise ValueError(f"familia debe ser una de {C.FAMILIAS}")
+    manifest = datos.leer_manifest()
+    with mlflow.start_run(run_name=nombre, nested=nested) as run:
+        mlflow.set_tags({"fase": fase, "familia": familia, "git_commit": commit_git(), **(tags_extra or {})})
+        mlflow.log_params({
+            "semilla": C.SEMILLA,
+            "datos_tabla": manifest["tabla_origen"],
+            "datos_corte": manifest["fecha_corte"],
+            "datos_hash": manifest["sha256"],
+            "datos_filas": n_filas,
+            **(params_extra or {}),
+        })
+        mlflow.log_metrics({f"cv_{k}_mean": float(v) for k, v in metricas_cv.items()})
+        mlflow.log_metrics({k: float(v) for k, v in (metricas_extra or {}).items()})
+        for ruta in artefactos or []:
+            mlflow.log_artifact(str(ruta), artifact_path="artefactos")
+        return run.info.run_id
