@@ -54,10 +54,10 @@ Las constantes viven en [`src/contrato.py`](../src/contrato.py). Si algo de aqu�
 ---
 
 ## Checklist de entrega (rúbrica del PSet)
-- [ ] EDA y features (15 %): `01_eda`, `02_features`
-- [ ] Preparación sin fuga y esquema de validación (15 %): `pipeline.py`, GroupKFold por `work_key`, split temporal
-- [ ] Línea base y comparación de candidatos (15 %): Dummy, regla y una corrida por familia en `03`
-- [ ] Ajuste de hiperparámetros (15 %): ≥ 30 configuraciones × 3 modelos, corridas anidadas en `04`
-- [ ] Tracking y registro en MLflow (20 %): params, datos, métricas, tags, modelo con firma, alias; `docs/corridas.csv`
-- [ ] Selección del modelo y métrica de negocio (15 %): precision@3 y evaluación única en test en `05`
-- [ ] Reproducibilidad y documento técnico (5 %): Restart & Run All con outputs, README, memo
+- [x] EDA y features (15 %): `01_eda`, `02_features`
+- [x] Preparación sin fuga y esquema de validación (15 %): `pipeline.py`, GroupKFold por `work_key`, split temporal
+- [x] Línea base y comparación de candidatos (15 %): Dummy, regla y una corrida por familia en `03`
+- [x] Ajuste de hiperparámetros (15 %): ≥ 30 configuraciones × 3 modelos, corridas anidadas en `04`
+- [x] Tracking y registro en MLflow (20 %): params, datos, métricas, tags, modelo con firma, alias; `docs/corridas.csv`
+- [x] Selección del modelo y métrica de negocio (15 %): precision@3 y evaluación única en test en `05`
+- [x] Reproducibilidad y documento técnico (5 %): Restart & Run All con outputs, README, memo

@@ -23,7 +23,7 @@ code { font-family: Menlo, monospace; font-size: 7.8pt; background: #f3f3f3; pad
 .anexos { break-before: page; }
 .anexos table { font-size: 7.3pt; }
 </style></head><body><h1>GrantMatch: experimentación y selección del modelo (PSet 3)</h1>
-<p class="sub"><b>Equipo GrantMatch</b> · Ciencia de Datos · 2026-11-29 · Repositorio: <code>https://github.com/matt-rios-4/GrantMatch</code> (carpeta <code>pset_3/</code>, rama <code>pset3/lead</code>) · Evidencia de corridas: <code>pset_3/docs/corridas.csv</code> · Decisión detallada: <code>pset_3/docs/decision_modelo.md</code></p>
+<p class="sub"><b>Equipo GrantMatch</b> (Cazares, Ríos, Díaz, Paredes) · Ciencia de Datos · 2026-11-29 · Repositorio: <code>https://github.com/matt-rios-4/GrantMatch</code> (carpeta <code>pset_3/</code>, rama <code>pset3/lead</code>) · Evidencia de corridas: <code>pset_3/docs/corridas.csv</code> · Decisión detallada: <code>pset_3/docs/decision_modelo.md</code></p>
 
 <p><strong>Problema.</strong> Dada una publicación, ordenar los awards candidatos y alertar los 3 más probables (clasificador de pares publicación–award). Los positivos son los pares observados en OpenAlex (OBT del PSet 2, snapshot 2026-10-23, sha256 <code>ef2b4387…</code>); los negativos se generan (4 por positivo, mitad al azar y mitad difíciles: mismo país del funder o mismo topic). <strong>Resultado:</strong> el campeón es <code>hist_gradient_boosting</code> tuneado (AP test 0,3939, p@3 test 0,3477), pero <strong>su ventaja sobre LightGBM es un empate técnico</strong>; la elección es de despliegue, no de calidad.</p>
 <h2>1. EDA</h2>
@@ -49,7 +49,7 @@ code { font-family: Menlo, monospace; font-size: 7.8pt; background: #f3f3f3; pad
 </tr>
 <tr>
 <td>La popularidad del award es un atajo</td>
-<td>AUC 0,31 en CV y 0,29 en test como puntaje (invertido daría 0,69): un award popular está en 26,5 % de los positivos y 76,3 % de los negativos; <code>funded_outputs_count</code> AUC 0,586 cuenta publicaciones futuras</td>
+<td>AUC 0,31 en CV como puntaje (invertido daría 0,69): un award popular está en 26,5 % de los positivos y 76,3 % de los negativos; <code>funded_outputs_count</code> AUC 0,586 cuenta publicaciones futuras</td>
 <td><code>award_key</code>, <code>funder_award_id</code>, popularidad e historial del award <strong>prohibidos</strong> como features</td>
 </tr>
 <tr>
@@ -551,8 +551,8 @@ code { font-family: Menlo, monospace; font-size: 7.8pt; background: #f3f3f3; pad
 
 <h2>8. Limitaciones</h2>
 <ol>
-<li><strong>Hiperparámetros elegidos en el 20 %.</strong> El tuning y la comparación corren en la submuestra (159 650 de 804 250 pares); el reentrenamiento usa la configuración elegida sin volver a buscar. La mejor configuración se escogió con los mismos pliegues con que se reporta su CV: la mejora de HGB (+0,015) es una cota optimista.</li>
-<li><strong>Campeón y challenger no se distinguen</strong> (ΔAP +0,0017 frente a std 0,0072, 3 de 5 pliegues); lo mismo entre el 3.º y el 4.º del ranking de candidatos (0,0003). La selección entre ellos es de despliegue.</li>
+<li><strong>Hiperparámetros elegidos en el 20 %.</strong> El tuning y la comparación corren en la submuestra (159 650 de 804 250 pares); el reentrenamiento usa la configuración elegida sin volver a buscar. La mejor configuración se escogió con los mismos pliegues con que se reporta su CV: la mejora de HGB (+0,015) es una cota optimista. El umbral de costo (0,095) se eligió con scores OOF de modelos entrenados en esa submuestra y se aplica al modelo reentrenado en todo train, cuya calibración puede diferir; en test dio recall 0,885 y precisión 0,288, coherentes con la CV.</li>
+<li><strong>Campeón y challenger no se distinguen</strong> (ΔAP +0,0017 frente a std 0,0072, 3 de 5 pliegues). La CV aleatoria se evaluó solo con el campeón: con él la fuga no movió el AP (Δ +0,0033 &lt; std), y el challenger comparte features y familia (boosting de árboles), así que no se esperaba otro resultado; lo mismo entre el 3.º y el 4.º del ranking de candidatos (0,0003). La selección entre ellos es de despliegue.</li>
 <li><strong>Costos supuestos.</strong> USD 2/20 los fijó el equipo; el umbral y el costo absoluto cambian con el ratio (de USD 53 756 a 217 794 entre 1:1 y 50:1).</li>
 <li><strong>Negativos sintéticos 1:4.</strong> El 20 % de positivos no es la tasa base en producción: precisión, recall y costos absolutos no se extrapolan. Los positivos son solo los observados (un award real no registrado en OpenAlex cuenta como negativo). El 49 % de los negativos son "difíciles" casi solo por país.</li>
 <li><strong>Pistas por construcción.</strong> La vigencia de la mayoría de los awards es inferida (solo 18,1 % de los awards únicos tiene fecha de inicio): el 34,8 % de los negativos de train usa awards cuyo primer positivo observado es posterior al año del par, contra 0 % de los positivos; no hay fuga hacia el test, pero un modelo con año y antigüedad puede explotarla. Además <code>pais_funder_en_autores</code> no separa los negativos difíciles (96,9 % vs 86,9 %).</li>

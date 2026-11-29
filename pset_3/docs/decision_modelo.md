@@ -60,6 +60,7 @@ Evaluación del campeón con `KFold(5, shuffle, 42)` sin agrupar en la misma sub
 - **AP:** 0,4213 (aleatoria) frente a 0,4179 (GroupKFold), Δ = +0,0033, menor que la std entre pliegues (0,0072) y con signo cambiante entre pliegues. En esta submuestra la fuga **no infla el AP de forma medible**: los pares de una publicación tienen etiquetas distintas y reconocer la publicación aporta poco.
 - **p@3:** 0,2388 frente a 0,3640 (Δ = −0,125). **No es comparable**: la CV aleatoria deja ~4 candidatos por publicación y pliegue, así que el top-3 es casi toda la lista y la precisión tiende a la prevalencia.
 - Se usa GroupKFold porque simula lo que ocurre en producción (publicaciones nuevas con su lista completa) y es la única en la que el p@3 por publicación tiene sentido; además protege frente a modelos que memoricen la publicación. El resultado honesto es que aquí la fuga no cambió el AP, no que la CV aleatoria sea "optimista".
+- Solo se evaluó con el campeón: el challenger (LightGBM) usa las mismas features y es también boosting de árboles, y con el campeón el efecto ya quedó dentro del ruido; repetirlo no cambia la elección del esquema.
 
 ## Limitaciones
 
