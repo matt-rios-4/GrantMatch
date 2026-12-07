@@ -1,0 +1,71 @@
+# GrantMatch · Proyecto final (PSets 1–4)
+
+Recomendador de awards para publicaciones: dado un work de OpenAlex, puntúa los awards vigentes y avisa al investigador de los que probablemente lo financian. Roles, contrato de interfaces y checklist: [docs/ROLES.md](docs/ROLES.md).
+
+> **Estado:** rama base del PSet 4. Este README se completa al integrar los PRs de cada rol. Las secciones marcadas *(pendiente)* las llena el rol indicado.
+
+## Estructura
+
+| Carpeta | Qué hay | Viene de |
+|---|---|---|
+| `kestra/` | flujos: `ingesta.yml`, `produccion_lotes.yml`, `monitoreo.yml`, `reentrenamiento.yml` | PSet 2 + PSet 4 |
+| `dbt/` | Silver y Gold (star schema) | PSet 2 |
+| `spark/` | OBT `OBT.OBT_AWARD_WORK` | PSet 2 |
+| `src/`, `notebooks/01–05`, `scripts/` | datos, features, candidatos, tuning, selección | PSet 3 |
+| `src/prediccion.py`, `api/` | servicio de predicción | PSet 4 |
+| `monitoreo/`, `notebooks/06–07` | simulación, deriva, alertas y tablero | PSet 4 |
+| `tests/` | pruebas del PSet 3 y del servicio | PSet 3 + PSet 4 |
+| `docs/` | decisiones, evidencia CSV, memos (`historial/`) y `cambios.md` | todos |
+
+`../pset_2/` y `../pset_3/` quedan congelados como historial: no se editan.
+
+## Setup
+
+Python 3.11 y Docker (OrbStack o Docker Desktop).
+
+```bash
+cd proyecto_final
+uv venv --python 3.11 .venv && uv pip install --python .venv/bin/python -r requirements.txt
+cp .env.example .env      # completar Snowflake, KESTRA_PASSWORD y, si aplica, los volúmenes del PSet 3
+```
+
+**macOS:** LightGBM necesita `libomp` (`brew install libomp`).
+
+**Snowflake:** *(pendiente, Rol 1)* la cuenta de prueba del PSet 2 venció. Pasos para crear la cuenta nueva, correr `docs/snowflake_setup.sql` y `sql/produccion.sql`.
+
+## Levantar la infraestructura
+
+```bash
+docker compose up -d                    # Kestra, Spark, dbt y MLflow
+docker compose --profile app up -d      # + API y tablero (cuando existan api/ y monitoreo/tablero/)
+```
+
+| Servicio | URL |
+|---|---|
+| Kestra | http://localhost:8080 |
+| Spark | http://localhost:8090 |
+| MLflow | http://localhost:5050 |
+| API | http://localhost:8000 |
+| Tablero | http://localhost:8501 |
+
+El registry con el champion vive en el MLflow del PSet 3. Para reutilizarlo, en `.env`: `VOL_MLFLOW_DB=pset_3_mlflow-db` y `VOL_MLFLOW_ARTIFACTS=pset_3_mlflow-artifacts`.
+
+## Orden de ejecución desde cero
+
+1. **Fuente → Raw → Bronze:** `kestra/ingesta.yml` *(Rol 1)*
+2. **Silver → Gold:** `dbt build` (lo dispara la ingesta)
+3. **OBT:** `spark/run_obt.sh` (lo dispara la ingesta)
+4. **EDA y modelo:** `notebooks/01–05` (ver la sección de notebooks del PSet 3 en `../pset_3/README.md`)
+5. **Registro:** `models:/grantmatch-modelo@champion` (versión 1)
+6. **API:** *(pendiente, Rol 2)*
+7. **Simulación:** `kestra/produccion_lotes.yml` *(Rol 1)*
+8. **Monitoreo:** `kestra/monitoreo.yml` y tablero *(Rol 3)*
+9. **Reentrenamiento:** `kestra/reentrenamiento.yml` *(Tech Lead)*
+
+## Pruebas
+
+```bash
+.venv/bin/python -m pytest tests -x
+```
+
+En CI (GitHub Actions) no hay MLflow ni Snowflake: el modelo sale de `tests/fixtures/modelo/`.

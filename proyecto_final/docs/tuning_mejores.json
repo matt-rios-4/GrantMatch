@@ -1,0 +1,127 @@
+{
+  "criterio_seleccion": "mayor ap_cv_mean entre las configuraciones de la búsqueda",
+  "criterio_mejora": "delta > max(std tuneado, std default), por separado para AP y p@3",
+  "metodo": "búsqueda aleatoria, 30 configuraciones por modelo, semilla 42",
+  "experimento": "grantmatch",
+  "segundos_totales": 3083.9848420830094,
+  "modelos": {
+    "mlp_tabular": {
+      "padre_run_id": "f500254fa5514ebf8d90dd98485d8e47",
+      "hija_run_id": "02fa1a9c2c694b2c994ab053267d01bd",
+      "default_run_id": "e304cde0388b4cc69e3b9c1741d8e98c",
+      "config": 4,
+      "hiperparametros": {
+        "alpha": 0.011435780278433397,
+        "batch_size": 64,
+        "hidden_layer_sizes": [
+          128,
+          64
+        ],
+        "learning_rate_init": 0.00011120513715710642,
+        "max_iter": 67
+      },
+      "metricas": {
+        "cv_ap_mean": 0.41377952617161773,
+        "cv_ap_std": 0.004691519716526596,
+        "cv_p_at_3_mean": 0.36356343677432973,
+        "cv_p_at_3_std": 0.0032853654426785537,
+        "train_ap": 0.42452148315941995,
+        "brecha_ap": 0.010741956987802226,
+        "segundos_entrenamiento": 26.501024375029374,
+        "segundos_cv": 146.67812054196838
+      },
+      "default": {
+        "cv_ap_mean": 0.41104476660050937,
+        "cv_ap_std": 0.004735369760797941,
+        "cv_p_at_3_mean": 0.36453451551614946,
+        "cv_p_at_3_std": 0.004296369872878226,
+        "brecha_ap": 0.017908990359335908,
+        "segundos_entrenamiento": 20.734805167012382
+      },
+      "delta_ap": 0.0027347595711083583,
+      "umbral_ap": 0.004735369760797941,
+      "veredicto_ap": "dentro del ruido",
+      "delta_p3": -0.0009710787418197309,
+      "umbral_p3": 0.004296369872878226,
+      "veredicto_p3": "dentro del ruido"
+    },
+    "hist_gradient_boosting": {
+      "padre_run_id": "a165951720604986b841b3ae3c2d72df",
+      "hija_run_id": "26df2da9bbea445b954f3c450cf138c4",
+      "default_run_id": "ae6403bb92044a6a9cb5be8db6dcafad",
+      "config": 5,
+      "hiperparametros": {
+        "l2_regularization": 0.10907475835157694,
+        "learning_rate": 0.0178601378893971,
+        "max_features": 0.3455361150896956,
+        "max_iter": 695,
+        "max_leaf_nodes": 114,
+        "min_samples_leaf": 207
+      },
+      "metricas": {
+        "cv_ap_mean": 0.4179075930800596,
+        "cv_ap_std": 0.007163619758154137,
+        "cv_p_at_3_mean": 0.363985644922947,
+        "cv_p_at_3_std": 0.0031397074000554534,
+        "train_ap": 0.44729505245327134,
+        "brecha_ap": 0.029387459373211744,
+        "segundos_entrenamiento": 11.97357870801352,
+        "segundos_cv": 53.17774237500271
+      },
+      "default": {
+        "cv_ap_mean": 0.40312557069290733,
+        "cv_ap_std": 0.006768588253030004,
+        "cv_p_at_3_mean": 0.36423896981211734,
+        "cv_p_at_3_std": 0.003039458838070664,
+        "brecha_ap": 0.018748139417479492,
+        "segundos_entrenamiento": 3.0403052500332706
+      },
+      "delta_ap": 0.01478202238715226,
+      "umbral_ap": 0.007163619758154137,
+      "veredicto_ap": "mejora",
+      "delta_p3": -0.0002533248891703477,
+      "umbral_p3": 0.0031397074000554534,
+      "veredicto_p3": "dentro del ruido"
+    },
+    "lightgbm": {
+      "padre_run_id": "105999d55071451d90182b4339bcaa38",
+      "hija_run_id": "11f39c328b7c44a1bf131916468ad7c9",
+      "default_run_id": "201cfbdf6d324bd487f1c9c85b0c6554",
+      "config": 23,
+      "hiperparametros": {
+        "colsample_bytree": 0.4805591394006089,
+        "learning_rate": 0.09437923703573488,
+        "min_child_samples": 215,
+        "n_estimators": 233,
+        "num_leaves": 25,
+        "reg_alpha": 0.00531565605715832,
+        "reg_lambda": 0.002357279455676982,
+        "subsample": 0.9486078789766634
+      },
+      "metricas": {
+        "cv_ap_mean": 0.4161705181189501,
+        "cv_ap_std": 0.005605276628614014,
+        "cv_p_at_3_mean": 0.3636478784040532,
+        "cv_p_at_3_std": 0.0038162572222002473,
+        "train_ap": 0.4315843190264823,
+        "brecha_ap": 0.015413800907532194,
+        "segundos_entrenamiento": 2.4495793330133893,
+        "segundos_cv": 12.097919958992861
+      },
+      "default": {
+        "cv_ap_mean": 0.40276299853594455,
+        "cv_ap_std": 0.0056774133980720684,
+        "cv_p_at_3_mean": 0.3641967489972556,
+        "cv_p_at_3_std": 0.0034539878129177205,
+        "brecha_ap": 0.01987423407401756,
+        "segundos_entrenamiento": 1.4681028330232948
+      },
+      "delta_ap": 0.013407519583005567,
+      "umbral_ap": 0.0056774133980720684,
+      "veredicto_ap": "mejora",
+      "delta_p3": -0.0005488705932024107,
+      "umbral_p3": 0.0038162572222002473,
+      "veredicto_p3": "dentro del ruido"
+    }
+  }
+}

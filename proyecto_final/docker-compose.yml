@@ -1,0 +1,271 @@
+# ============================================================
+# GrantMatch · Proyecto final: toda la infraestructura con un comando
+#   docker compose up -d
+#
+#   Kestra    http://localhost:8080   (ingesta, lotes, monitoreo, reentrenamiento)
+#   Spark     http://localhost:8090   (OBT)
+#   MLflow    http://localhost:5050   (tracking y registry)
+#   API       http://localhost:8000   (Rol 2)      perfil "app" hasta que exista api/
+#   Tablero   http://localhost:8501   (Rol 3)      perfil "app" hasta que exista monitoreo/tablero/
+# Snowflake es externo (SaaS): se configura en .env
+#
+# Dueños: Kestra/Spark/dbt = Rol 1 · api = Rol 2 · tablero = Rol 3 · MLflow e integración = Tech Lead
+# ============================================================
+
+name: grantmatch
+
+x-snowflake-env: &snowflake-env
+  SNOWFLAKE_ACCOUNT: ${SNOWFLAKE_ACCOUNT:-}
+  SNOWFLAKE_USER: ${SNOWFLAKE_USER:-}
+  SNOWFLAKE_PASSWORD: ${SNOWFLAKE_PASSWORD:-}
+  SNOWFLAKE_ROLE: ${SNOWFLAKE_ROLE:-PSET2_ROLE}
+  SNOWFLAKE_WAREHOUSE: ${SNOWFLAKE_WAREHOUSE:-PSET2_WH}
+  SNOWFLAKE_DATABASE: ${SNOWFLAKE_DATABASE:-PSET2_DB}
+  SNOWFLAKE_SCHEMA_BRONZE: ${SNOWFLAKE_SCHEMA_BRONZE:-BRONZE}
+  SNOWFLAKE_SCHEMA_SILVER: ${SNOWFLAKE_SCHEMA_SILVER:-SILVER}
+  SNOWFLAKE_SCHEMA_GOLD: ${SNOWFLAKE_SCHEMA_GOLD:-GOLD}
+  SNOWFLAKE_SCHEMA_OBT: ${SNOWFLAKE_SCHEMA_OBT:-OBT}
+  SNOWFLAKE_SCHEMA_PROD: ${SNOWFLAKE_SCHEMA_PROD:-PROD}
+
+services:
+  # ---------------------------------------------------------- Kestra
+  postgres:
+    image: postgres:16-alpine
+    container_name: grantmatch-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: kestra
+      POSTGRES_USER: ${KESTRA_DB_USER:-kestra}
+      POSTGRES_PASSWORD: ${KESTRA_DB_PASSWORD:-kestra_local_pw}
+    volumes:
+      - kestra_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -d kestra -U $${POSTGRES_USER}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+  # Flows en ./kestra/*.yml (namespace grantmatch). ENV_XXX -> {{ envs.xxx }} en los flows.
+  # Versión fija: los flows están validados contra v1.3.37.
+  kestra:
+    image: kestra/kestra:v1.3.37
+    container_name: grantmatch-kestra
+    user: "root"
+    restart: unless-stopped
+    command: server standalone
+    depends_on:
+      postgres:
+        condition: service_healthy
+    ports:
+      # Solo localhost: con docker.sock montado, exponer Kestra en la red permitiría lanzar contenedores.
+      - "127.0.0.1:8080:8080"
+      - "127.0.0.1:8081:8081"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fs http://localhost:8081/health >/dev/null"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 30s
+    volumes:
+      - ./dbt:/app/dbt
+      - ./spark:/app/spark
+      - kestra_data:/app/storage
+      - kestra_wd:/tmp/kestra-wd
+      - /var/run/docker.sock:/var/run/docker.sock
+    environment:
+      ENV_SNOWFLAKE_ACCOUNT: ${SNOWFLAKE_ACCOUNT:-}
+      ENV_SNOWFLAKE_USER: ${SNOWFLAKE_USER:-}
+      ENV_SNOWFLAKE_PASSWORD: ${SNOWFLAKE_PASSWORD:-}
+      ENV_SNOWFLAKE_ROLE: ${SNOWFLAKE_ROLE:-PSET2_ROLE}
+      ENV_SNOWFLAKE_WAREHOUSE: ${SNOWFLAKE_WAREHOUSE:-PSET2_WH}
+      ENV_SNOWFLAKE_DATABASE: ${SNOWFLAKE_DATABASE:-PSET2_DB}
+      ENV_SNOWFLAKE_SCHEMA_BRONZE: ${SNOWFLAKE_SCHEMA_BRONZE:-BRONZE}
+      ENV_SNOWFLAKE_SCHEMA_PROD: ${SNOWFLAKE_SCHEMA_PROD:-PROD}
+      ENV_OPENALEX_S3_BASE: ${OPENALEX_S3_BASE:-s3://openalex/data/parquet}
+      ENV_AWS_REGION: ${AWS_REGION:-us-east-1}
+      ENV_AWS_ACCESS_KEY_ID: ${AWS_ACCESS_KEY_ID:-}
+      ENV_AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
+      ENV_MLFLOW_TRACKING_URI: http://mlflow:5000
+      ENV_API_URL: http://api:8000
+      KESTRA_CONFIGURATION: |
+        datasources:
+          postgres:
+            url: jdbc:postgresql://postgres:5432/kestra
+            driverClassName: org.postgresql.Driver
+            username: ${KESTRA_DB_USER:-kestra}
+            password: ${KESTRA_DB_PASSWORD:-kestra_local_pw}
+        kestra:
+          server:
+            basicAuth:
+              username: ${KESTRA_USER:-admin@grantmatch.local}
+              password: ${KESTRA_PASSWORD:?Define KESTRA_PASSWORD en .env (8+ caracteres, mayúscula y número)}
+          repository:
+            type: postgres
+          storage:
+            type: local
+            local:
+              basePath: /app/storage
+          queue:
+            type: postgres
+          tasks:
+            tmpDir:
+              path: /tmp/kestra-wd/tmp
+          url: http://localhost:8080/
+          plugins:
+            configurations:
+              - type: io.kestra.plugin.scripts.runner.docker.Docker
+                values:
+                  volume-enabled: true
+
+  # Importa ./kestra/*.yml por la API de Kestra (crea o actualiza) y termina.
+  # Re-desplegar tras editar un flow:  docker compose up kestra-deploy
+  kestra-deploy:
+    image: curlimages/curl:8.10.1
+    container_name: grantmatch-kestra-deploy
+    depends_on:
+      kestra:
+        condition: service_healthy
+    volumes:
+      - ./kestra:/flows:ro
+    environment:
+      KESTRA_USER: ${KESTRA_USER:-admin@grantmatch.local}
+      KESTRA_PASSWORD: ${KESTRA_PASSWORD:?Define KESTRA_PASSWORD en .env}
+    entrypoint: ["/bin/sh", "-c"]
+    # /flows/import responde 200 aunque un flow sea inválido: se exige que el cuerpo sea "[]".
+    command:
+      - |
+        set -e
+        for f in /flows/*.yml; do
+          r=$$(curl -fsS -u "$$KESTRA_USER:$$KESTRA_PASSWORD" \
+            -X POST http://kestra:8080/api/v1/main/flows/import -F "fileUpload=@$$f")
+          if [ "$$r" != "[]" ]; then echo "ERROR: Kestra rechazó $$f: $$r"; exit 1; fi
+          echo "flow desplegado: $$f"
+        done
+    restart: "no"
+
+  # ---------------------------------------------------------- dbt (Silver/Gold)
+  # docker compose exec dbt dbt <comando>
+  dbt:
+    image: ghcr.io/dbt-labs/dbt-snowflake:1.9.latest
+    platform: linux/amd64  # la imagen oficial solo existe para amd64
+    container_name: grantmatch-dbt
+    entrypoint: ["tail", "-f", "/dev/null"]
+    working_dir: /usr/app/dbt
+    volumes:
+      - ./dbt:/usr/app/dbt
+    environment:
+      <<: *snowflake-env
+      DBT_PROFILES_DIR: /usr/app/dbt
+      DBT_TARGET: ${DBT_TARGET:-dev}
+      DBT_THREADS: ${DBT_THREADS:-4}
+
+  # ---------------------------------------------------------- Spark (OBT)
+  # docker compose exec spark-master /opt/spark-apps/run_obt.sh
+  spark-master:
+    image: apache/spark:3.5.3-python3
+    container_name: grantmatch-spark-master
+    user: root
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.master.Master --host spark-master --port 7077 --webui-port 8080
+    ports:
+      - "127.0.0.1:8090:8080"
+      - "127.0.0.1:7077:7077"
+    volumes:
+      - ./spark:/opt/spark-apps
+      - ./secrets:/opt/secrets:ro
+      - spark_ivy:/opt/ivy
+    environment:
+      <<: *snowflake-env
+      SNOWFLAKE_PRIVATE_KEY_FILE: ${SNOWFLAKE_PRIVATE_KEY_FILE:-}
+
+  spark-worker:
+    image: apache/spark:3.5.3-python3
+    container_name: grantmatch-spark-worker
+    user: root
+    command: /opt/spark/bin/spark-class org.apache.spark.deploy.worker.Worker spark://spark-master:7077 --webui-port 8081
+    depends_on: [spark-master]
+    ports:
+      - "127.0.0.1:8091:8081"
+    volumes:
+      - ./spark:/opt/spark-apps
+    environment:
+      <<: *snowflake-env
+      SPARK_WORKER_MEMORY: ${SPARK_WORKER_MEMORY:-3g}
+      SPARK_WORKER_CORES: ${SPARK_WORKER_CORES:-2}
+
+  # ---------------------------------------------------------- MLflow (tracking + registry)
+  mlflow-db:
+    image: postgres:16-alpine
+    container_name: grantmatch-mlflow-db
+    environment:
+      POSTGRES_USER: ${MLFLOW_DB_USER:-mlflow}
+      POSTGRES_PASSWORD: ${MLFLOW_DB_PASSWORD:-mlflow}
+      POSTGRES_DB: ${MLFLOW_DB_NAME:-mlflow}
+    volumes:
+      - mlflow_db:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${MLFLOW_DB_USER:-mlflow}"]
+      interval: 5s
+      retries: 10
+
+  mlflow:
+    build: ./mlflow
+    container_name: grantmatch-mlflow
+    depends_on:
+      mlflow-db:
+        condition: service_healthy
+    command: >
+      mlflow server
+      --host 0.0.0.0 --port 5000
+      --backend-store-uri postgresql://${MLFLOW_DB_USER:-mlflow}:${MLFLOW_DB_PASSWORD:-mlflow}@mlflow-db:5432/${MLFLOW_DB_NAME:-mlflow}
+      --serve-artifacts --artifacts-destination /mlartifacts
+    ports:
+      - "127.0.0.1:5050:5000"
+    volumes:
+      - mlflow_artifacts:/mlartifacts
+
+  # ---------------------------------------------------------- API (Rol 2)
+  # Carga models:/grantmatch-modelo@champion al arrancar: cambiar de versión = mover el alias, no reconstruir.
+  # En el cierre (cd.yml) la imagen pasa a ghcr.io/matt-rios-4/grantmatch-api:<sha>.
+  api:
+    profiles: ["app"]
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+    image: ${API_IMAGE:-grantmatch-api:local}
+    container_name: grantmatch-api
+    depends_on: [mlflow]
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      <<: *snowflake-env
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      GRANTMATCH_RESPALDO: ${GRANTMATCH_RESPALDO:-0}
+      GRANTMATCH_TOKEN_ADMIN: ${GRANTMATCH_TOKEN_ADMIN:-}
+
+  # ---------------------------------------------------------- Tablero (Rol 3)
+  tablero:
+    profiles: ["app"]
+    build:
+      context: .
+      dockerfile: monitoreo/tablero/Dockerfile
+    container_name: grantmatch-tablero
+    ports:
+      - "127.0.0.1:8501:8501"
+    environment:
+      <<: *snowflake-env
+
+# Los nombres reales de los volúmenes se pueden fijar en .env para reutilizar los del PSet 2 y 3
+# (el registry con el champion vive en el MLflow del PSet 3: ver .env.example).
+volumes:
+  kestra_db:
+    name: ${VOL_KESTRA_DB:-grantmatch_kestra_db}
+  kestra_data:
+    name: ${VOL_KESTRA_DATA:-grantmatch_kestra_data}
+  kestra_wd:
+    name: ${VOL_KESTRA_WD:-grantmatch_kestra_wd}
+  spark_ivy:
+    name: ${VOL_SPARK_IVY:-grantmatch_spark_ivy}
+  mlflow_db:
+    name: ${VOL_MLFLOW_DB:-grantmatch_mlflow_db}
+  mlflow_artifacts:
+    name: ${VOL_MLFLOW_ARTIFACTS:-grantmatch_mlflow_artifacts}

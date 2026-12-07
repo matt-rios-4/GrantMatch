@@ -52,10 +52,14 @@ Las constantes viven en [`src/contrato.py`](../src/contrato.py).
 **MLflow (Rol 4).** Experimento `grantmatch`, registry `grantmatch-modelo`. Reentrenamiento con tag `fase=reentrenamiento` y `motivo`; el nuevo modelo se registra con alias `challenger`. Nadie más llama a `mlflow.log_*` ni mueve alias.
 
 **CI.** En GitHub Actions no hay MLflow ni Snowflake: las pruebas usan el modelo exportado con `mlflow.sklearn.save_model` en `tests/fixtures/modelo/` y una muestra fija `tests/fixtures/muestra_test.parquet` (la exporta el Rol 2 desde la versión 1).
+- GitHub **solo ejecuta** workflows en `.github/workflows/` de la **raíz** del repo. Los archivos reales van ahí (`ci.yml` con `working-directory: proyecto_final` y `paths: proyecto_final/**`); `proyecto_final/.github/workflows/` lleva una copia idéntica porque el enunciado pide esa estructura, y `ci.yml` falla si las copias difieren (`diff -r`).
+- Las pruebas del PSet 3 que dependen de `lightgbm`/`sentence-transformers` necesitan esas librerías en el runner (Ubuntu ya trae `libomp`); torch en versión CPU.
+
+**Snowflake (bloqueante, Rol 1 primero).** La cuenta de prueba del PSet 2 **venció** (ver `../pset_3/README.md`). Hay que crear una cuenta nueva, correr `docs/snowflake_setup.sql` y la ingesta hasta la OBT (`kestra/ingesta.yml`), y crear `PROD.*` con `sql/produccion.sql`. Mientras tanto, los Roles 2 y 3 desarrollan contra `data/processed/pares_test.parquet` (Drive del equipo) y la muestra de `tests/fixtures/`.
 
 ## Orden y dependencias
 
-1. **Rama base (Tech Lead):** `proyecto_final/` con PSet 2 + PSet 3, `contrato.py`, compose unificado (Kestra, Spark, MLflow, API, tablero) y este archivo.
+1. **Rama base (Tech Lead, lista):** `proyecto_final/` con PSet 2 + PSet 3, `contrato.py` con las constantes del PSet 4, compose unificado (Kestra, Spark, dbt, MLflow; API y tablero en el perfil `app` hasta que existan sus Dockerfile), `.env.example`, README y stubs con las firmas de `src/prediccion.py`, `src/lotes.py`, `src/reentrenar.py` y `monitoreo/`. Los flujos del PSet 2 ya están renombrados a `kestra/ingesta.yml` (namespace `grantmatch`, contenedores `grantmatch-*`).
 2. **En paralelo:** Rol 1 (tablas y lotes), Rol 2 (API contra la muestra), Rol 3 (deriva contra `pares_test.parquet` partido por mes, sin esperar Snowflake).
 3. **Integración (Tech Lead):** `reentrenamiento.yml`, ciclo completo sobre el lote con deriva, rollback, `cd.yml`, resultado de negocio, memo, presentación y video.
 
