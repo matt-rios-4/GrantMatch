@@ -148,3 +148,10 @@ desktop.ini
 !pset_3/docs/corridas.csv
 mlartifacts/
 mlruns/
+
+# ============================================================
+# PROYECTO FINAL (excepciones: evidencia en docs/, fixtures de CI y referencia de monitoreo sí se versionan)
+# ============================================================
+!proyecto_final/docs/*.csv
+!proyecto_final/tests/fixtures/**
+!proyecto_final/monitoreo/referencia.parquet
