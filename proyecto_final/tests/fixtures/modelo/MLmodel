@@ -1,0 +1,71 @@
+flavors:
+  python_function:
+    env:
+      conda: conda.yaml
+      virtualenv: python_env.yaml
+    loader_module: mlflow.sklearn
+    model_path: model.pkl
+    predict_fn: predict_proba
+    python_version: 3.11.15
+  sklearn:
+    code: null
+    pickled_model: model.pkl
+    serialization_format: cloudpickle
+    sklearn_version: 1.5.2
+mlflow_version: 2.17.2
+model_size_bytes: 8974240
+model_uuid: 92ad7ca2a46a41afaedc069add5cec3e
+saved_input_example_info:
+  artifact_path: input_example.json
+  pandas_orient: split
+  serving_input_path: serving_input_example.json
+  type: dataframe
+signature:
+  inputs: '[{"type": "string", "name": "work_key", "required": true}, {"type": "string",
+    "name": "award_key", "required": true}, {"type": "string", "name": "funder_award_id",
+    "required": true}, {"type": "string", "name": "award_title", "required": true},
+    {"type": "boolean", "name": "has_description", "required": true}, {"type": "string",
+    "name": "funder_scheme", "required": true}, {"type": "string", "name": "funding_type",
+    "required": true}, {"type": "string", "name": "funder_key", "required": true},
+    {"type": "string", "name": "funder_name", "required": true}, {"type": "string",
+    "name": "funder_country_code", "required": true}, {"type": "double", "name": "is_global_south",
+    "required": false}, {"type": "string", "name": "institution_key", "required":
+    true}, {"type": "string", "name": "lead_institution_name", "required": true},
+    {"type": "string", "name": "lead_institution_country_code", "required": true},
+    {"type": "string", "name": "lead_institution_type", "required": true}, {"type":
+    "string", "name": "award_topic_key", "required": true}, {"type": "string", "name":
+    "award_topic_name", "required": true}, {"type": "string", "name": "award_subfield_name",
+    "required": true}, {"type": "string", "name": "award_field_name", "required":
+    true}, {"type": "string", "name": "award_domain_name", "required": true}, {"type":
+    "double", "name": "start_date_key", "required": true}, {"type": "string", "name":
+    "award_start_date", "required": true}, {"type": "double", "name": "award_start_year",
+    "required": false}, {"type": "double", "name": "award_us_fiscal_year", "required":
+    false}, {"type": "double", "name": "end_date_key", "required": true}, {"type":
+    "double", "name": "amount", "required": false}, {"type": "string", "name": "currency",
+    "required": true}, {"type": "double", "name": "amount_usd", "required": false},
+    {"type": "double", "name": "duration_days", "required": false}, {"type": "double",
+    "name": "funded_outputs_count", "required": true}, {"type": "double", "name":
+    "institutions_count", "required": true}, {"type": "boolean", "name": "is_amount_invalid",
+    "required": true}, {"type": "boolean", "name": "has_inconsistent_dates", "required":
+    true}, {"type": "string", "name": "work_doi", "required": true}, {"type": "string",
+    "name": "work_title", "required": true}, {"type": "boolean", "name": "has_abstract",
+    "required": true}, {"type": "double", "name": "publication_year", "required":
+    true}, {"type": "double", "name": "publication_date_key", "required": true}, {"type":
+    "string", "name": "publication_date", "required": true}, {"type": "string", "name":
+    "work_type", "required": true}, {"type": "string", "name": "language", "required":
+    true}, {"type": "double", "name": "cited_by_count", "required": true}, {"type":
+    "double", "name": "fwci", "required": true}, {"type": "boolean", "name": "is_retracted",
+    "required": true}, {"type": "double", "name": "authors_count", "required": true},
+    {"type": "string", "name": "work_topic_key", "required": true}, {"type": "string",
+    "name": "work_topic_name", "required": true}, {"type": "string", "name": "work_subfield_name",
+    "required": true}, {"type": "string", "name": "work_field_name", "required": true},
+    {"type": "string", "name": "work_domain_name", "required": true}, {"type": "double",
+    "name": "linked_authors_count", "required": true}, {"type": "string", "name":
+    "first_author_key", "required": true}, {"type": "string", "name": "first_author_name",
+    "required": true}, {"type": "string", "name": "author_country_codes", "required":
+    true}, {"type": "string", "name": "work_abstract", "required": true}, {"type":
+    "string", "name": "award_description", "required": true}]'
+  outputs: '[{"type": "tensor", "tensor-spec": {"dtype": "float64", "shape": [-1,
+    2]}}]'
+  params: null
+utc_time_created: '2026-12-11 19:39:16.560216'
