@@ -31,7 +31,14 @@ cp .env.example .env      # completar Snowflake, KESTRA_PASSWORD y, si aplica, l
 
 **macOS:** LightGBM necesita `libomp` (`brew install libomp`).
 
-**Snowflake:** *(pendiente, Rol 1)* la cuenta de prueba del PSet 2 venció. Pasos para crear la cuenta nueva, correr `docs/snowflake_setup.sql` y `sql/produccion.sql`.
+**Snowflake** (la cuenta de prueba del PSet 2 venció):
+
+1. Crear una cuenta de prueba nueva en https://signup.snowflake.com (30 días: crearla cerca de la entrega).
+2. En un worksheet, como `ACCOUNTADMIN`, ejecutar `docs/snowflake_setup.sql` y asignar `PSET2_ROLE` a cada usuario (`GRANT ROLE PSET2_ROLE TO USER <usuario>;`).
+3. Completar `SNOWFLAKE_ACCOUNT` (con región, p. ej. `AB12345.us-east-2.aws`), `SNOWFLAKE_USER` y `SNOWFLAKE_PASSWORD` en `.env`. Si la cuenta exige MFA, usar llave RSA (`SNOWFLAKE_PRIVATE_KEY_FILE`; los flows de Kestra usan password).
+4. Ejecutar `sql/produccion.sql` (crea `PROD.LOTES`, `PREDICCIONES`, `EVALUACION`, `MONITOREO` y `ALERTAS`).
+5. Cargar los lotes: `python -m src.lotes --snowflake` (necesita `data/processed/pares_test.parquet`, el mismo archivo con el que se evaluó el champion).
+6. Construir la imagen del flujo batch: `docker build -f batch/Dockerfile -t grantmatch-batch:local .`
 
 ## Levantar la infraestructura
 
@@ -58,7 +65,7 @@ El registry con el champion vive en el MLflow del PSet 3. Para reutilizarlo, en 
 4. **EDA y modelo:** `notebooks/01–05` (ver la sección de notebooks del PSet 3 en `../pset_3/README.md`)
 5. **Registro:** `models:/grantmatch-modelo@champion` (versión 1)
 6. **API:** *(pendiente, Rol 2)*
-7. **Simulación:** `kestra/produccion_lotes.yml` *(Rol 1)*
+7. **Simulación:** flow `produccion_simulacion` (recorre `kestra/produccion_lotes.yml` lote por lote). Después, `python -m src.produccion exportar --destino snowflake` (`docs/predicciones.csv`) y `notebooks/06_simulacion_produccion.ipynb`
 8. **Monitoreo:** `kestra/monitoreo.yml` y tablero *(Rol 3)*
 9. **Reentrenamiento:** `kestra/reentrenamiento.yml` *(Tech Lead)*
 
