@@ -1,7 +1,8 @@
 """Rol 3. Insumos de desarrollo: lotes y predicciones sin esperar a Snowflake.
 
 El contrato dice que los Roles 2 y 3 arrancan con `pares_test.parquet` partido por mes. Este módulo
-escribe esos lotes en `data/produccion/` (mismo formato que PROD.LOTES y PROD.PREDICCIONES) usando
+escribe esos lotes en `data/produccion/lotes/` y `predicciones/` (un parquet por lote, el formato de
+`src/produccion.AlmacenLocal` del Rol 1) usando
 las funciones de los otros roles: `src/lotes.py` (Rol 1, también el lote con deriva) y
 `src/prediccion.py` (Rol 2). No inventa una deriva propia: el lote 2025-13D es el que documenta el
 Rol 1, para que haya una sola definición.

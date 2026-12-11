@@ -4,11 +4,12 @@ Con las variables SNOWFLAKE_* del .env se usa Snowflake (lo que pide el enunciad
 GRANTMATCH_MONITOREO_LOCAL=1, se usan archivos: así el monitoreo se desarrolla y se prueba sin la
 cuenta, y en CI no hace falta Snowflake.
 
-Archivos locales (los produce el Rol 1 o `insumos.lotes_desde_pares_test` mientras tanto):
-- data/produccion/lotes.parquet        ↔ PROD.LOTES
-- data/produccion/predicciones.parquet ↔ PROD.PREDICCIONES
-- docs/monitoreo.csv                   ↔ PROD.MONITOREO
-- docs/alertas.csv                     ↔ PROD.ALERTAS
+Archivos locales, con el mismo formato que `src/produccion.AlmacenLocal` del Rol 1 (un parquet por lote):
+- data/produccion/lotes/<lote_id>.parquet        ↔ PROD.LOTES
+- data/produccion/predicciones/<lote_id>.parquet ↔ PROD.PREDICCIONES
+- docs/monitoreo.csv                             ↔ PROD.MONITOREO
+- docs/alertas.csv                               ↔ PROD.ALERTAS
+(También se leen `data/produccion/lotes.parquet` y `predicciones.parquet` de un solo archivo, si existen.)
 """
 from __future__ import annotations
 
@@ -25,6 +26,19 @@ ARCHIVO = {
     C.TABLA_MONITOREO: C.DOCS / "monitoreo.csv",
     C.TABLA_ALERTAS: C.DOCS / "alertas.csv",
 }
+# Las tablas que escribe el Rol 1 van en una carpeta con un parquet por lote (src/produccion.py).
+POR_LOTE = {
+    C.TABLA_LOTES: PRODUCCION / "lotes",
+    C.TABLA_PREDICCIONES: PRODUCCION / "predicciones",
+}
+
+
+def _leer_por_lote(carpeta, lote_ids):
+    archivos = sorted(carpeta.glob("*.parquet"))
+    if lote_ids:
+        archivos = [a for a in archivos if a.stem in set(lote_ids)]
+    partes = [pd.read_parquet(a) for a in archivos]
+    return pd.concat(partes, ignore_index=True) if partes else pd.DataFrame()
 
 
 def usar_snowflake() -> bool:
@@ -53,6 +67,9 @@ def leer(tabla: str, lote_ids: list[str] | None = None) -> pd.DataFrame:
             df = pd.read_sql(sql, con, params=params)
         df.columns = [c.lower() for c in df.columns]
         return df
+    carpeta = POR_LOTE.get(tabla)
+    if carpeta is not None and carpeta.is_dir():
+        return _leer_por_lote(carpeta, lote_ids)
     ruta = ARCHIVO[tabla]
     if not ruta.exists():
         return pd.DataFrame()
@@ -79,6 +96,12 @@ def escribir(df: pd.DataFrame, tabla: str, reemplazar: list[tuple[str, list[str]
             if not df.empty:
                 write_pandas(con, df.rename(columns=str.upper), tabla.split(".")[-1],
                              schema=C.ESQUEMA_PROD, quote_identifiers=False)
+        return
+    if tabla in POR_LOTE:   # mismo formato que el Rol 1: un archivo por lote, se reemplaza entero
+        carpeta = POR_LOTE[tabla]
+        carpeta.mkdir(parents=True, exist_ok=True)
+        for lote_id, grupo in df.groupby("lote_id", sort=False):
+            grupo.to_parquet(carpeta / f"{lote_id}.parquet", index=False)
         return
     ruta = ARCHIVO[tabla]
     ruta.parent.mkdir(parents=True, exist_ok=True)

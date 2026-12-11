@@ -306,6 +306,8 @@ def test_correr_de_punta_a_punta_en_modo_local(tmp_path, monkeypatch, nivel_sint
     for tabla, nombre in [(C.TABLA_LOTES, "lotes.parquet"), (C.TABLA_PREDICCIONES, "pred.parquet"),
                           (C.TABLA_MONITOREO, "monitoreo.csv"), (C.TABLA_ALERTAS, "alertas.csv")]:
         monkeypatch.setitem(S.ARCHIVO, tabla, tmp_path / nombre)
+    for tabla, carpeta in [(C.TABLA_LOTES, "lotes"), (C.TABLA_PREDICCIONES, "predicciones")]:
+        monkeypatch.setitem(S.POR_LOTE, tabla, tmp_path / carpeta)   # formato del Rol 1
     orden = ["2025-01", "2025-02", C.LOTE_DERIVA]
     lotes, pred, ref = _simulacion(orden)
     monkeypatch.setattr(D, "cargar_referencia", lambda *a: ref)
@@ -357,7 +359,12 @@ def test_flow_de_kestra_es_valido_para_kestra_1_3():
     flow = yaml.safe_load((C.RAIZ / "kestra" / "monitoreo.yml").read_text(encoding="utf-8"))
     retry = flow["tasks"][0]["retry"]
     assert retry["maxAttempts"] >= 1 and "maxAttempt" not in retry
-    assert "triggers" not in flow  # solo como Subflow: un trigger propio lo correría dos veces
+    assert all(i["type"] != "BOOLEAN" for i in flow["inputs"])          # Kestra 1.x: BOOL
+    (trigger,) = flow["triggers"]                                       # corre solo tras cada lote del Rol 1
+    assert trigger["type"] == "io.kestra.plugin.core.trigger.Flow"
+    assert trigger["preconditions"]["flows"] == [{"namespace": "grantmatch", "flowId": "produccion_lotes",
+                                                  "states": ["SUCCESS"]}]
+    assert "trigger.outputs.lote_id" in trigger["inputs"]["lote_id"]
 
 
 def test_reporte_genera_toda_la_evidencia_y_el_memo_sin_huecos(tmp_path, nivel_sintetico):
@@ -373,3 +380,33 @@ def test_reporte_genera_toda_la_evidencia_y_el_memo_sin_huecos(tmp_path, nivel_s
     assert any(a.startswith("psi[") for a in r["alertas_deriva"])           # el lote alterado sí alerta
     assert r["diagnostico_deriva"] == "Deriva de datos sin impacto"
     assert set(pd.read_csv(tmp_path / "alertas.csv").columns) >= set(A.COLUMNAS)
+
+
+def test_lee_las_tablas_del_rol1_un_parquet_por_lote(tmp_path, monkeypatch):
+    # src/produccion.AlmacenLocal (Rol 1) guarda data/produccion/<tabla>/<lote_id>.parquet
+    monkeypatch.setenv("GRANTMATCH_MONITOREO_LOCAL", "1")
+    monkeypatch.setitem(S.POR_LOTE, C.TABLA_LOTES, tmp_path / "lotes")
+    (tmp_path / "lotes").mkdir()
+    for lote in ["2025-01", "2025-02", C.LOTE_DERIVA]:
+        pd.DataFrame({"lote_id": [lote] * 2, "work_key": ["w1", "w2"]}).to_parquet(tmp_path / "lotes" / f"{lote}.parquet")
+    assert len(S.leer(C.TABLA_LOTES)) == 6
+    assert set(S.leer(C.TABLA_LOTES, ["2025-02", C.LOTE_DERIVA])["lote_id"]) == {"2025-02", C.LOTE_DERIVA}
+    S.escribir(pd.DataFrame({"lote_id": ["2025-02"], "work_key": ["w9"]}), C.TABLA_LOTES)   # reemplaza el lote
+    assert list(S.leer(C.TABLA_LOTES, ["2025-02"])["work_key"]) == ["w9"]
+
+
+def test_calibrar_usa_los_primeros_lotes_etiquetados(tmp_path, nivel_sintetico):
+    from monitoreo import reporte as Rp
+
+    lotes, pred, ref = _simulacion(["2025-01", "2025-02", "2025-03", "2025-04", C.LOTE_DERIVA])
+    mon, _, _ = R.simular(lotes, pred, ref, ["2025-01", "2025-02", "2025-03", "2025-04", C.LOTE_DERIVA])
+    nueva = Rp.calibrar(mon, ref)
+    des = Rp.desempeno(mon, ref).loc[["2025-01", "2025-02", "2025-03"]]
+    assert np.isclose(nueva["ap"][0], des["ap"].mean())
+    assert np.isclose(nueva["ap"][1], des["ap"].std(ddof=1) * np.sqrt(C.N_FOLDS / 3))
+    assert nueva["origen"].startswith("primeros 3 lotes")
+    # en DEMO no escribe nada en el repositorio y el memo explica la decisión
+    r = Rp.generar(tmp_path, demo=True, calibrar_desempeno=True)
+    assert not D.RUTA_REFERENCIA.with_name("referencia_desempeno.json").exists()
+    assert "la referencia de desempeño son los primeros lotes" in (tmp_path / "memo_rol3.md").read_text(encoding="utf-8")
+    assert r["falsas_alarmas_desempeno"] == 0

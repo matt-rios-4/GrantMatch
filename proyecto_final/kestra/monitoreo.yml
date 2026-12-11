@@ -11,8 +11,10 @@
 #      siguientes (COOLDOWN_LOTES), mientras el ciclo con aprobación humana está en curso.
 #      La deriva de datos sola NO reentrena (enunciado 7.1): queda en el log para el equipo de datos.
 #
-# Cómo se llama: SOLO como Subflow desde produccion_lotes.yml (Rol 1), al terminar cada lote, con
-# lote_id. No tiene trigger propio a propósito: un trigger además del Subflow lo correría dos veces.
+# Cómo se llama: solo, con un trigger Flow cada vez que produccion_lotes.yml (Rol 1) termina en
+# SUCCESS; recibe el `lote_id` de las outputs de ese flujo. En el lote con deriva (el último) evalúa
+# también su propio target (cierre). produccion_lotes NO debe llamarlo además como Subflow: correría
+# dos veces. También se puede ejecutar a mano desde la UI con cualquier lote_id.
 # Idempotente: re-ejecutar un lote reemplaza sus filas en MONITOREO y ALERTAS, no las duplica.
 id: monitoreo
 namespace: grantmatch
@@ -32,11 +34,11 @@ inputs:
     displayName: Lote recién puntuado (2025-01 … 2025-12, 2025-13D)
     validator: "^2025-(0[1-9]|1[0-2]|13D)$"
   - id: cierre
-    type: BOOLEAN
+    type: BOOL
     defaults: false
     displayName: Evaluar también el target del propio lote (último lote o lote con deriva)
   - id: disparar_reentrenamiento
-    type: BOOLEAN
+    type: BOOL
     defaults: true
     displayName: Disparar reentrenamiento.yml si una alerta de desempeño lo pide
 
@@ -83,6 +85,20 @@ tasks:
         inputs:
           motivo: "alerta de {{ outputs.monitorear.vars.motivo }} en {{ inputs.lote_id }}"
           lote_id: "{{ inputs.lote_id }}"
+
+triggers:
+  - id: tras_cada_lote
+    type: io.kestra.plugin.core.trigger.Flow
+    description: Corre al terminar cada lote de la simulación, con el lote_id que publica produccion_lotes.
+    inputs:
+      lote_id: "{{ trigger.outputs.lote_id }}"
+      cierre: "{{ trigger.outputs.lote_id == '2025-13D' }}"
+    preconditions:
+      id: lote_puntuado
+      flows:
+        - namespace: grantmatch
+          flowId: produccion_lotes
+          states: [SUCCESS]
 
 errors:
   - id: reportar_falla

@@ -2,6 +2,12 @@
 
     python -m monitoreo.reporte            # con los datos reales (PROD.* o data/produccion/)
     python -m monitoreo.reporte --demo     # lotes sintéticos, todo en una carpeta temporal
+    python -m monitoreo.reporte --calibrar # referencia de desempeño = 3 primeros lotes etiquetados
+
+`--calibrar` existe porque la CV del PSet 3 (AP 0.418) es optimista para 2025: el Rol 1 midió AP de
+0.362 a 0.415 en los lotes sin alterar, así que contra la CV casi todos los meses darían falsas
+alarmas de desempeño. Escribe monitoreo/referencia_desempeno.json (que alertas.py ya lee) y rehace la
+simulación. Es una decisión que se documenta en el memo, no un ajuste silencioso.
 
 Escribe:
 - docs/monitoreo.csv y docs/alertas.csv: la exportación de PROD.MONITOREO y PROD.ALERTAS si Kestra
@@ -230,6 +236,7 @@ def resultados(lotes: pd.DataFrame, pred: pd.DataFrame, ref: dict, mon: pd.DataF
         "techo_min": float(des_n["techo_p3"].min()) if len(des_n) else np.nan,
         "techo_max": float(des_n["techo_p3"].max()) if len(des_n) else np.nan,
         "origen_referencia_desempeno": A.referencia_desempeno()["origen"],
+        "referencia_desempeno": A.referencia_desempeno(),
     }
     # alternativa: referencia con los 3 primeros lotes etiquetados (solo se propone, no se escribe)
     ini = des_n.head(3)
@@ -311,10 +318,17 @@ def memo(r: dict, fuente: str) -> str:
                       "submuestra es optimista para 2025 (el test del PSet 3 ya había dado AP 0.394). La corrección "
                       "propuesta es recalibrar la referencia con los 3 primeros lotes etiquetados"
                       + (f" (AP {_n(alt[0])} ± {_n(alt[1])})" if alt else "")
-                      + " y registrarlo en `docs/cambios.md`.")
+                      + " (`python -m monitoreo.reporte --calibrar`) y registrarlo en `docs/cambios.md`.")
     else:
-        txt_falsas = ("En los lotes sin alterar **no hubo falsas alarmas** de desempeño: el piso quedó bien "
-                      f"calibrado con la referencia ({r['origen_referencia_desempeno']}).")
+        txt_falsas = ("En los lotes sin alterar **no hubo falsas alarmas** de desempeño "
+                      f"(referencia: {r['origen_referencia_desempeno']}).")
+    if r["origen_referencia_desempeno"].startswith("primeros"):
+        ref_d = r["referencia_desempeno"]
+        txt_falsas = ("**Decisión: la referencia de desempeño son los primeros lotes etiquetados, no la CV.** La CV "
+                      "del PSet 3 es optimista para 2025 (el test ya había dado AP 0.394 frente a 0.418), y contra "
+                      "ella casi todos los meses caían bajo el piso: el monitoreo habría pedido reentrenar sin que "
+                      f"nada cambiara. Referencia usada ({r['origen_referencia_desempeno']}): AP "
+                      f"{_n(ref_d['ap'][0])} ± {_n(ref_d['ap'][1])}. " + txt_falsas)
     rc = r.get("referencia_comparada")
     txt_ref = (f"en el primer lote de 2025, `{rc[0]}` da PSI {_n(rc[1], 2)} contra 2017–2024 y {_n(rc[2], 2)} "
                "contra 2024." if rc else "(se calcula al correr el reporte con `pares_train.parquet` presente).")
@@ -340,7 +354,7 @@ def memo(r: dict, fuente: str) -> str:
 
 ## §7 Simulación, monitoreo y alertas (parte de monitoreo)
 
-**Qué se mide.** `kestra/monitoreo.yml` corre después de cada lote (Subflow de `produccion_lotes.yml`) con
+**Qué se mide.** `kestra/monitoreo.yml` corre solo después de cada lote (trigger al terminar `produccion_lotes.yml`) con
 `monitoreo/correr.py` y guarda una fila por métrica en `PROD.MONITOREO`:
 - **Sistema.** El patrón es batch: importa que el lote termine y llegue a tiempo. Duración del lote, filas sin
   puntuar (5xx), errores 4xx, volumen, uso del respaldo y latencia p50/p95 por predicción.
@@ -439,10 +453,31 @@ def _tabla_reglas_md() -> str:
     return "\n".join(filas)
 
 
+# ---------------------------------------------------------------- calibración
+
+
+def calibrar(mon: pd.DataFrame, ref: dict, n_lotes: int = 3) -> dict:
+    """Referencia de desempeño con los primeros `n_lotes` lotes etiquetados sin alterar.
+
+    `umbral_desempeno` usa std/√5 como incertidumbre de la media (la de la CV de 5 pliegues). Con n
+    lotes esa incertidumbre es std_lotes/√n, así que se guarda std_lotes·√(5/n) para que el piso
+    quede bien escalado. La p@3 se guarda en su escala cruda (techo del train × p@3 relativa)."""
+    des = desempeno(mon, ref)
+    des = des.dropna(subset=["ap"]).loc[lambda d: d.index != C.LOTE_DERIVA].head(n_lotes)
+    if len(des) < n_lotes:
+        raise SystemExit(f"Hacen falta {n_lotes} lotes etiquetados para calibrar; hay {len(des)}.")
+    techo = ref.get("techo_p3", D.TECHO_P3_EDA)
+    escala = np.sqrt(C.N_FOLDS / n_lotes)
+    p3 = des["p_at_3_rel"] * techo
+    return {"ap": [float(des["ap"].mean()), float(des["ap"].std(ddof=1) * escala)],
+            "p_at_3": [float(p3.mean()), float(p3.std(ddof=1) * escala)],
+            "origen": f"primeros {n_lotes} lotes etiquetados de {C.ANIO_TEST} ({', '.join(des.index)})"}
+
+
 # ---------------------------------------------------------------- todo junto
 
 
-def generar(salida: Path, demo: bool = False) -> dict:
+def generar(salida: Path, demo: bool = False, calibrar_desempeno: bool = False) -> dict:
     """Escribe tablas, figuras y memo en `salida` (docs/ con datos reales). Devuelve los resultados."""
     import matplotlib
 
@@ -450,6 +485,21 @@ def generar(salida: Path, demo: bool = False) -> dict:
     import matplotlib.pyplot as plt
 
     lotes, pred, ref, mon, al, fuente = cargar(demo)
+    if calibrar_desempeno:
+        import json
+
+        nueva = calibrar(mon, ref)
+        ruta = D.RUTA_REFERENCIA.with_name("referencia_desempeno.json")
+        if demo:   # en DEMO no se toca el repositorio
+            A.referencia_desempeno = lambda: nueva
+        else:
+            ruta.write_text(json.dumps(nueva, indent=1, ensure_ascii=False), encoding="utf-8")
+            log.info("Referencia de desempeño recalibrada en %s: %s", ruta, nueva)
+        if fuente.startswith("PROD.MONITOREO"):
+            log.warning("Las alertas de PROD.ALERTAS se calcularon con la referencia anterior: vuelve a "
+                        "correr monitoreo.yml para que usen la nueva.")
+        else:
+            mon, al, _ = R.simular(lotes, pred, ref)
     figuras = salida / "figuras"
     figuras.mkdir(parents=True, exist_ok=True)
     mon.assign(fuente=fuente).to_csv(salida / "monitoreo.csv", index=False)
@@ -475,11 +525,13 @@ def main(argv=None) -> None:
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--demo", action="store_true", help="lotes sintéticos, en una carpeta temporal")
+    ap.add_argument("--calibrar", action="store_true",
+                    help="referencia de desempeño = 3 primeros lotes etiquetados (escribe referencia_desempeno.json)")
     ap.add_argument("--salida", default=None, help="carpeta de salida (por defecto docs/, o una temporal con --demo)")
     args = ap.parse_args(argv)
     salida = Path(args.salida) if args.salida else (
         Path(tempfile.mkdtemp(prefix="grantmatch_reporte_demo_")) if args.demo else C.DOCS)
-    generar(salida, args.demo)
+    generar(salida, args.demo, args.calibrar)
     print(f"Listo: {salida}")
 
 
