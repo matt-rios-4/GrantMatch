@@ -50,6 +50,15 @@ docker compose --profile app up -d      # + API y tablero (cuando existan api/ y
 
 El registry con el champion vive en el MLflow del PSet 3. Para reutilizarlo, en `.env`: `VOL_MLFLOW_DB=pset_3_mlflow-db` y `VOL_MLFLOW_ARTIFACTS=pset_3_mlflow-artifacts`.
 
+**Sin el registry del Tech Lead** (cualquier otra máquina): `tests/fixtures/modelo/` es una copia del champion (versión 1, run `c8b890ff…`) exportada con `mlflow.sklearn.save_model`; reproduce exacto el AP y el p@3 de test (Δ = 0). Para tener `models:/grantmatch-modelo@champion` en tu MLflow local:
+
+```bash
+docker compose up -d mlflow
+python scripts/registrar_champion.py   # crea la versión y el alias; si @champion ya existe, no toca nada
+```
+
+La corrida importada lleva el tag `run_id_original`; el run_id que se reporta es el original (`tests/fixtures/champion.json`). El Tech Lead regenera la copia con `python scripts/exportar_champion.py --verificar`.
+
 ## Orden de ejecución desde cero
 
 1. **Fuente → Raw → Bronze:** `kestra/ingesta.yml` *(Rol 1)*
