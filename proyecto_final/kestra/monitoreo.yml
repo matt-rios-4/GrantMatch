@@ -1,0 +1,93 @@
+# [ROL 3] Monitoreo de un lote: corre después de cada lote de produccion_lotes.yml.
+#
+# Qué hace (monitoreo/correr.py, dentro del contenedor grantmatch-monitoreo del compose: la misma
+# imagen del tablero, pero un servicio aparte, para que una caída del tablero no apague el monitoreo):
+#   1. Datos y deriva del lote recién puntuado contra la referencia de train (PSI; KS/χ² de respaldo).
+#   2. Sistema (latencia p50/p95, errores 4xx/5xx, volumen) y distribución de las predicciones.
+#   3. El target del lote ANTERIOR ya llegó (retraso de 1 lote): AP, p@3 y costo de ese lote.
+#   4. Reglas de alerta → PROD.MONITOREO y PROD.ALERTAS en Snowflake, y al log de esta ejecución.
+#   5. Si una alerta de desempeño se cumplió en su ventana, dispara reentrenamiento.yml (Tech Lead),
+#      solo en el primer lote en que se cumple: correr.py no lo vuelve a pedir durante los 2 lotes
+#      siguientes (COOLDOWN_LOTES), mientras el ciclo con aprobación humana está en curso.
+#      La deriva de datos sola NO reentrena (enunciado 7.1): queda en el log para el equipo de datos.
+#
+# Cómo se llama: SOLO como Subflow desde produccion_lotes.yml (Rol 1), al terminar cada lote, con
+# lote_id. No tiene trigger propio a propósito: un trigger además del Subflow lo correría dos veces.
+# Idempotente: re-ejecutar un lote reemplaza sus filas en MONITOREO y ALERTAS, no las duplica.
+id: monitoreo
+namespace: grantmatch
+description: Métricas de sistema, modelo, datos y deriva por lote; alertas y disparo del reentrenamiento
+
+labels:
+  pset: "4"
+  rol: monitoreo
+
+concurrency:          # dos lotes a la vez escribirían la ventana de alertas en desorden
+  limit: 1
+  behavior: QUEUE
+
+inputs:
+  - id: lote_id
+    type: STRING
+    displayName: Lote recién puntuado (2025-01 … 2025-12, 2025-13D)
+    validator: "^2025-(0[1-9]|1[0-2]|13D)$"
+  - id: cierre
+    type: BOOLEAN
+    defaults: false
+    displayName: Evaluar también el target del propio lote (último lote o lote con deriva)
+  - id: disparar_reentrenamiento
+    type: BOOLEAN
+    defaults: true
+    displayName: Disparar reentrenamiento.yml si una alerta de desempeño lo pide
+
+tasks:
+  - id: monitorear
+    type: io.kestra.plugin.scripts.shell.Commands
+    description: monitoreo/correr.py en el contenedor grantmatch-monitoreo (mismas features que el modelo).
+    timeout: PT20M
+    retry:              # Snowflake o el contenedor pueden fallar de forma transitoria
+      type: constant
+      interval: PT30S
+      maxAttempt: 3
+    taskRunner:
+      type: io.kestra.plugin.scripts.runner.docker.Docker
+      volumes:
+        - /var/run/docker.sock:/var/run/docker.sock
+    containerImage: docker:27-cli
+    commands:
+      - >-
+        docker exec grantmatch-monitoreo python -m monitoreo.correr
+        --lote {{ inputs.lote_id }} {{ inputs.cierre ? '--cierre' : '' }}
+        --salida /tmp/resumen_{{ inputs.lote_id }}.json
+
+  - id: resumen
+    type: io.kestra.plugin.core.log.Log
+    level: "{{ outputs.monitorear.vars.alertas > 0 ? 'WARN' : 'INFO' }}"
+    message: >-
+      Lote {{ inputs.lote_id }}: {{ outputs.monitorear.vars.alertas }} alerta(s).
+      Diagnóstico: {{ outputs.monitorear.vars.diagnostico }}.
+      Acción: {{ outputs.monitorear.vars.accion }}
+      (detalle de cada alerta en el log de la tarea `monitorear` y en PROD.ALERTAS).
+
+  - id: reentrenar_si_hace_falta
+    type: io.kestra.plugin.core.flow.If
+    condition: "{{ inputs.disparar_reentrenamiento and outputs.monitorear.vars.reentrenar }}"
+    then:
+      - id: disparar_reentrenamiento
+        type: io.kestra.plugin.core.flow.Subflow
+        description: Lo construye el Tech Lead (reentrenamiento.yml, con pausa de aprobación humana).
+        namespace: grantmatch
+        flowId: reentrenamiento
+        wait: false
+        transmitFailed: false
+        inputs:
+          motivo: "alerta de {{ outputs.monitorear.vars.motivo }} en {{ inputs.lote_id }}"
+          lote_id: "{{ inputs.lote_id }}"
+
+errors:
+  - id: reportar_falla
+    type: io.kestra.plugin.core.log.Log
+    level: ERROR
+    message: >-
+      El monitoreo del lote {{ inputs.lote_id }} falló (ejecución {{ execution.id }}). Sin monitoreo
+      no hay alertas para este lote: revisar el log de `monitorear` y re-ejecutar (es idempotente).
