@@ -48,7 +48,7 @@ tasks:
     retry:              # Snowflake o el contenedor pueden fallar de forma transitoria
       type: constant
       interval: PT30S
-      maxAttempt: 3
+      maxAttempts: 3
     taskRunner:
       type: io.kestra.plugin.scripts.runner.docker.Docker
       volumes:

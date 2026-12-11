@@ -322,3 +322,54 @@ def test_correr_de_punta_a_punta_en_modo_local(tmp_path, monkeypatch, nivel_sint
     R.correr("2025-02")                                     # re-ejecutar no duplica
     mon = S.leer(C.TABLA_MONITOREO)
     assert not mon.duplicated(["lote_id", "tipo", "metrica", "feature"]).any()
+
+
+# ---------------------------------------------------------------- reporte y arreglos
+
+
+def test_recall_usa_la_decision_que_recibio_el_investigador():
+    # con el respaldo activo la decisión no sale del umbral: el recall debe seguir a la decisión
+    pred = pd.DataFrame({C.GRUPO: ["w1", "w1", "w2", "w2"], "probabilidad": [0.9, 0.9, 0.01, 0.01],
+                         "decision": [C.DECISION_NEGATIVA, C.DECISION_NEGATIVA, C.DECISION_POSITIVA,
+                                      C.DECISION_NEGATIVA]})
+    d = M.desempeno(pred, [1, 0, 1, 0], se_boot=False)
+    assert d["recall"] == 0.5
+    assert d["costo_usd"] == C.COSTO_FN_USD  # el positivo de w1 no se alertó
+
+
+def test_paises_en_los_formatos_de_la_columna():
+    assert E._paises('[\n  "CN",\n  "DE"\n]') == ["CN", "DE"]
+    assert E._paises("us|br") == ["US", "BR"]
+    assert E._paises("US, EC") == ["US", "EC"]
+    assert E._paises(["gb"]) == ["GB"]
+    assert E._paises(None) == [] and E._paises("") == []
+
+
+def test_desconocido_no_se_juzga_como_grupo():
+    t = pd.DataFrame({"grupo": ["Norte Global", "Desconocido"], "recall": [0.95, 0.40],
+                      "positivos": [500, 500], "suficiente": [True, True]})
+    assert not E.brecha(t)["significativa"] and E.brecha(t)["grupos"] == []
+
+
+def test_flow_de_kestra_es_valido_para_kestra_1_3():
+    import yaml
+
+    flow = yaml.safe_load((C.RAIZ / "kestra" / "monitoreo.yml").read_text(encoding="utf-8"))
+    retry = flow["tasks"][0]["retry"]
+    assert retry["maxAttempts"] >= 1 and "maxAttempt" not in retry
+    assert "triggers" not in flow  # solo como Subflow: un trigger propio lo correría dos veces
+
+
+def test_reporte_genera_toda_la_evidencia_y_el_memo_sin_huecos(tmp_path, nivel_sintetico):
+    from monitoreo import reporte as Rp
+
+    r = Rp.generar(tmp_path, demo=True)
+    for archivo in ["monitoreo.csv", "alertas.csv", "subgrupos.csv", "memo_rol3.md",
+                    "figuras/07_psi_por_lote.png", "figuras/07_desempeno_por_lote.png", "figuras/07_costo_por_lote.png"]:
+        assert (tmp_path / archivo).stat().st_size > 0, archivo
+    texto = (tmp_path / "memo_rol3.md").read_text(encoding="utf-8")
+    assert "⟨" not in texto and "TODO" not in texto
+    assert r["alertas_deriva_normales"] == 0 and r["falsas_alarmas_desempeno"] == 0
+    assert any(a.startswith("psi[") for a in r["alertas_deriva"])           # el lote alterado sí alerta
+    assert r["diagnostico_deriva"] == "Deriva de datos sin impacto"
+    assert set(pd.read_csv(tmp_path / "alertas.csv").columns) >= set(A.COLUMNAS)

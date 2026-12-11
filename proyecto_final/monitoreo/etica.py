@@ -51,12 +51,20 @@ QUIEN_PAGA = pd.DataFrame([
 
 
 def _paises(valor) -> list[str]:
+    """Países de los autores. La OBT los trae como lista JSON ('["CN", "DE"]'); se aceptan también
+    listas de Python y texto separado por '|' o ',' (otras exportaciones de la misma columna)."""
+    if isinstance(valor, (list, tuple, np.ndarray)):
+        return [str(p).strip().upper() for p in valor if str(p).strip()]
     if not isinstance(valor, str) or not valor.strip():
         return []
     try:
-        return [str(p).upper() for p in json.loads(valor)]
+        leidos = json.loads(valor)
+        if isinstance(leidos, str):
+            leidos = [leidos]
+        return [str(p).strip().upper() for p in leidos if str(p).strip()]
     except ValueError:
-        return []
+        sep = "|" if "|" in valor else ","
+        return [p.strip().strip('"').upper() for p in valor.split(sep) if p.strip().strip('"')]
 
 
 def region_investigador(author_country_codes: pd.Series) -> pd.Series:
@@ -118,7 +126,8 @@ def brecha(tabla: pd.DataFrame, metrica: str = "recall") -> dict:
     √(r1(1−r1)/pos1 + r2(1−r2)/pos2). No hay un número mágico de puntos: depende de los casos.
     (Los positivos de una misma publicación no son independientes, así que esta es una cota optimista.)
     """
-    t = tabla[tabla["suficiente"]]
+    # "Desconocido" no es una población: es la falta del dato. Se reporta, pero no se juzga una brecha contra él.
+    t = tabla[tabla["suficiente"] & (tabla["grupo"] != "Desconocido")]
     if len(t) < 2:
         return {"brecha": float("nan"), "se": float("nan"), "significativa": False, "grupos": []}
     alto, bajo = t.loc[t[metrica].idxmax()], t.loc[t[metrica].idxmin()]

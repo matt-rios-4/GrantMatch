@@ -3,8 +3,9 @@
     streamlit run monitoreo/tablero/app.py        # desde proyecto_final/
     docker compose --profile app up -d tablero    # http://localhost:8501
 
-Lee PROD.MONITOREO y PROD.ALERTAS (o docs/monitoreo.csv y docs/alertas.csv en modo local) y
-docs/reentrenamientos.csv (Tech Lead) para marcar los reentrenamientos.
+Lee PROD.MONITOREO y PROD.ALERTAS (o docs/monitoreo.csv y docs/alertas.csv en modo local),
+docs/subgrupos.csv (ética, §8.1; lo escribe `python -m monitoreo.reporte`) y docs/reentrenamientos.csv
+(Tech Lead) para marcar los reentrenamientos.
 """
 import sys
 from pathlib import Path
@@ -31,10 +32,12 @@ def cargar():
     al = S.leer(C.TABLA_ALERTAS)
     ruta = C.DOCS / "reentrenamientos.csv"
     re = pd.read_csv(ruta) if ruta.exists() else pd.DataFrame()
-    return mon, al, re
+    ruta_sub = C.DOCS / "subgrupos.csv"
+    sub = pd.read_csv(ruta_sub) if ruta_sub.exists() else pd.DataFrame()
+    return mon, al, re, sub
 
 
-mon, al, reent = cargar()
+mon, al, reent, sub = cargar()
 st.title("GrantMatch · monitoreo del modelo en producción")
 st.caption(f"Fuente: {'Snowflake ' + C.ESQUEMA_PROD if S.usar_snowflake() else 'archivos locales (docs/)'} · "
            f"modelo `{C.URI_MODELO}` · umbral {C.UMBRAL:.4f}")
@@ -76,7 +79,7 @@ c3.metric("Alertas de desempeño", int(al["metrica"].isin(["ap", "p_at_3_rel"]).
 c4.metric("Reentrenamientos", len(lotes_reent))
 st.caption("Rombo rojo = alerta · línea verde = reentrenamiento · banda gris = media de la referencia ± 2·std/√5")
 
-pest = st.tabs(["Modelo", "Deriva de datos", "Sistema", "Datos", "Alertas"])
+pest = st.tabs(["Modelo", "Deriva de datos", "Sistema", "Datos", "Ética", "Alertas"])
 
 with pest[0]:
     from monitoreo import alertas as A  # noqa: E402
@@ -128,6 +131,27 @@ with pest[3]:
     st.dataframe(d.style.format("{:.1%}"), use_container_width=True)
 
 with pest[4]:
+    if sub.empty:
+        st.info("Falta docs/subgrupos.csv: corre `python -m monitoreo.reporte`.")
+    else:
+        st.caption("El error lo sufre el investigador. Se juzga con el recall (el falso negativo es el error que "
+                   "nadie ve), solo en grupos con ≥ 100 publicaciones y ≥ 50 positivos.")
+        for nombre, d in sub.groupby("subgrupo", sort=False):
+            f = d.iloc[0]
+            veredicto = ("sin grupos suficientes para juzgar" if pd.isna(f["brecha_recall"]) else
+                         f"brecha de recall {f['brecha_recall']:.3f} vs 2·se {f['brecha_2se']:.3f}: "
+                         + ("**mayor que el ruido**" if f["brecha_significativa"] else "dentro del ruido"))
+            st.markdown(f"**{nombre}** · {veredicto}")
+            barras = alt.Chart(d).mark_bar().encode(
+                x=alt.X("recall:Q", scale=alt.Scale(domain=[0, 1]), title="Recall"),
+                y=alt.Y("grupo:N", sort="-x", title=None),
+                color=alt.condition("datum.suficiente", alt.value("#3182bd"), alt.value("#bdbdbd")),
+                tooltip=["grupo", "publicaciones", "positivos", alt.Tooltip("recall:Q", format=".3f"),
+                         alt.Tooltip("ap:Q", format=".3f"), alt.Tooltip("tasa_alertar:Q", format=".1%")])
+            st.altair_chart(barras.properties(height=28 * len(d) + 20), use_container_width=True)
+        st.caption("Gris = el grupo no tiene casos suficientes: se muestra, pero no se juzga.")
+
+with pest[5]:
     if al.empty:
         st.success("Sin alertas.")
     else:

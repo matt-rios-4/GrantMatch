@@ -102,20 +102,23 @@ def desempeno(pred: pd.DataFrame, y, se_boot: bool = True) -> dict:
     y = np.asarray(y).astype(int)
     p = pd.to_numeric(pred["probabilidad"], errors="coerce").fillna(0).to_numpy()
     g = pred[C.GRUPO].to_numpy()
+    alertar = pred["decision"].eq(C.DECISION_POSITIVA).to_numpy()
     techo = D.techo_p3(y, g)
     out = {
         "ap": average_precision_score(y, p) if 0 < y.sum() < len(y) else np.nan,
         "p_at_3": tracking.precision_at_k(y, p, g),
         "techo_p3": techo,
         "tasa_positivos": y.mean(),
-        "recall": ((p >= C.UMBRAL) & (y == 1)).sum() / max(y.sum(), 1),
+        # con la decisión que recibió el investigador, no con el umbral: con el respaldo activo la
+        # decisión la toma la regla de negocio y el umbral del modelo no aplica
+        "recall": (alertar & (y == 1)).sum() / max(y.sum(), 1),
     }
     out["p_at_3_rel"] = out["p_at_3"] / techo if techo > 0 else np.nan
     out["ap_se"] = D.error_estandar(y, p, g, "ap") if se_boot else np.nan
     se3 = D.error_estandar(y, p, g, "p_at_3", n_boot=100) if se_boot else np.nan
     out["p_at_3_se"] = se3
     out["p_at_3_rel_se"] = se3 / techo if techo > 0 else np.nan
-    c = costo(y, pred["decision"].eq(C.DECISION_POSITIVA))
+    c = costo(y, alertar)
     out |= {"costo_usd": c["costo_usd"], "costo_fp_usd": c["costo_fp_usd"], "costo_fn_usd": c["costo_fn_usd"],
             "costo_por_publicacion_usd": c["costo_usd"] / max(pd.Series(g).nunique(), 1),
             "costo_no_hacer_nada_usd": float(y.sum() * C.COSTO_FN_USD)}
