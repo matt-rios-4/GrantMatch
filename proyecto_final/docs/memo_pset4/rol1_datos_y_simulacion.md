@@ -42,10 +42,10 @@
 | `award_title` y `award_description` vacíos en el 100 % de las filas | `coseno_embeddings` disponible | 20,6 % | 0 % |
 | El 30 % de los pares, al azar, hereda el topic de la publicación (5 columnas) | `mismo_topic` = 1 | 1,9 % | 31,6 % |
 
-Frente a los 12 lotes sin alterar, el PSI de `2025-13D` es 1,19 en el coseno y 0,97 en `mismo_topic`; el de los demás lotes no pasa de 0,003. El AP cae de 0,362 (`2025-12`) a 0,273 y precision@3 de 0,341 a 0,282.
+Frente a los 12 lotes sin alterar, el PSI de `2025-13D` es 1,19 en el coseno con el cálculo exploratorio del notebook 06 y 1,38 con el del monitoreo (que cuenta el texto vacío como un bin de faltantes); en `mismo_topic` es 0,97. El de los demás lotes no pasa de 0,003 en el notebook. El AP cae de 0,362 (`2025-12`) a 0,274 y precision@3 de 0,341 a 0,283.
 
-> Cifras de AP y precision@3 obtenidas con una réplica local del champion (mismos datos, hiperparámetros y semilla; en prueba, AP 0,3944 y p@3 0,3477 contra 0,3939 y 0,3477 del registry). **Actualizarlas después de correr la simulación con `grantmatch-modelo@champion`.**
+> Las predicciones de la simulación salen de `tests/fixtures/modelo` (el champion v1, `GRANTMATCH_MODELO_URI`) con `--exigir-modelo`: `respaldo = False` en los 13 lotes. Camino Snowflake y registry real sin probar en esta corrida.
 
-**Aviso para el diagnóstico de deriva conceptual.** El AP de los lotes sin alterar va de 0,362 a 0,415 (media 0,392) y 9 de los 12 quedan bajo "media de la CV − 2 desviaciones" (0,404). La CV se hizo con 2017–2024 y 2025 es algo más difícil; con ese límite habría falsas alarmas casi todos los meses.
+**Umbral de deriva conceptual.** El AP de los lotes sin alterar va de 0,362 a 0,415 (media 0,392) y 8 de los 12 quedan bajo el piso del aviso (`media_CV − 2·σ_total`). La CV se hizo con 2017–2024 y su σ no captura la variación entre años, así que el monitoreo conserva la CV como referencia pero elige el múltiplo k con esta simulación (k = 6 para el AP): con él, ningún lote normal pide reentrenar y `2025-13D` sí (detalle en el memo del Rol 3).
 
 **Qué limita las conclusiones.** Los lotes son el conjunto de prueba reordenado, no tráfico real. Los negativos son los generados en el PSet 3 (4 por positivo), así que la tasa de positivos es 20 % en todos los lotes y no se puede observar un cambio en la tasa base.
