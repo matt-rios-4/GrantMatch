@@ -61,7 +61,7 @@ tasks:
       GRANTMATCH_RESPALDO: "{{ inputs.respaldo ? '1' : '0' }}"
     commands:
       - >-
-        cd /app && python -m src.produccion puntuar --destino snowflake
+        cd /app && python -m src.produccion puntuar --destino snowflake --exigir-modelo
         --lote "{{ inputs.lote_id }}" {{ inputs.forzar ? '--forzar' : '' }}
 
 outputs:

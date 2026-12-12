@@ -154,3 +154,18 @@ def test_el_sql_declara_las_columnas_de_los_lotes_y_predicciones(lotes):
     assert set(columnas(C.TABLA_LOTES)) == set(lotes.columns)
     assert columnas(C.TABLA_PREDICCIONES) == P.COLUMNAS_PREDICCIONES
     assert columnas(P.TABLA_EVALUACION) == P.COLUMNAS_EVALUACION
+
+
+def test_respaldo_no_es_silencioso_y_exigir_modelo_falla_si_nadie_lo_pidio(monkeypatch, caplog):
+    class Respaldo(Info):
+        respaldo = True
+
+    monkeypatch.delenv(C.VAR_RESPALDO, raising=False)
+    P.verificar_modelo(Info, exigir=True)  # el modelo real no avisa
+    with caplog.at_level("WARNING"):
+        P.verificar_modelo(Respaldo, exigir=False)
+    assert "RESPALDO" in caplog.text
+    with pytest.raises(SystemExit, match="exigir-modelo"):
+        P.verificar_modelo(Respaldo, exigir=True)
+    monkeypatch.setenv(C.VAR_RESPALDO, "1")  # pedido con el interruptor: pasa
+    P.verificar_modelo(Respaldo, exigir=True)
