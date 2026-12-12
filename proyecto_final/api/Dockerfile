@@ -6,10 +6,12 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y --no-install-recommends libgomp1 \
     && rm -rf /var/lib/apt/lists/*
 COPY requirements.txt /tmp/base.txt
+# pip no admite extras en constraints (snowflake-connector-python[pandas])
+RUN sed 's/\[[^]]*\]//' /tmp/base.txt > /tmp/constraints.txt
 COPY tests/fixtures/modelo/requirements.txt /tmp/modelo.txt
 COPY api/requirements.txt /tmp/api.txt
 RUN pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu \
-    && pip install -c /tmp/base.txt -r /tmp/modelo.txt -r /tmp/api.txt pyarrow==17.0.0 \
+    && pip install -c /tmp/constraints.txt -r /tmp/modelo.txt -r /tmp/api.txt pyarrow==17.0.0 \
     && pip check
 COPY src/__init__.py src/contrato.py src/espacios.py src/candidatos_clasicos.py src/pipeline.py src/texto.py src/prediccion.py ./src/
 COPY api/preparar_minilm.py ./api/
