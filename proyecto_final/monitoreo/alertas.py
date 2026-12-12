@@ -25,6 +25,8 @@ from monitoreo import deriva as D
 log = logging.getLogger("grantmatch.monitoreo")
 
 COLUMNAS = ["id_alerta", "ts", "lote_id", "metrica", "valor", "umbral", "severidad", "destinatario", "accion"]
+UMBRAL_FUERA_RANGO = 0.05   # sin calibrar; `--calibrar` lo sube al máximo visto en lotes normales (monitoreo/referencia_desempeno.json)
+K_AVISO = 2.0        # multiplicador "estadístico" del aviso: 2 desviaciones; el de la alerta sale de la simulación
 COOLDOWN_LOTES = 2   # tras disparar un reentrenamiento, no se vuelve a disparar en los 2 lotes siguientes:
                      # el ciclo (reentrenar, comparar, aprobación humana) y ver su efecto toma ese tiempo
 
@@ -63,13 +65,21 @@ REGLAS: list[Regla] = [
           "Más de 10 puntos de faltantes sobre los de train: revisar los joins de la OBT y la descarga de textos."),
     Regla("no_vistas", "datos", "pct_categorias_no_vistas", ">", 0.05, 1, "Baja", "Equipo de datos (Rol 1)",
           "Categoría nueva en OpenAlex: mapearla o aceptarla (el modelo la trata como infrecuente)."),
-    Regla("fuera_rango", "datos", "pct_fuera_de_rango", ">", 0.05, 1, "Baja", "Equipo de datos (Rol 1)",
-          "Valores fuera del rango de train: revisar unidades y la fuente."),
-    # --- deriva conceptual / desempeño (con el target, un lote después): sí reentrena
-    Regla("ap_bajo", "modelo", "ap", "<", "piso_ap", 2, "Alta", "Tech Lead (dueño del modelo)",
+    Regla("fuera_rango", "datos", "pct_fuera_de_rango", ">", "sim_fuera_rango", 1, "Baja", "Equipo de datos (Rol 1)",
+          "Valores fuera del rango de train: revisar unidades y la fuente. El umbral (por defecto 5 %) lo sube "
+          "la simulación al máximo de los lotes normales: `authors_count` ya pasaba de 5 % sin que nada cambiara."),
+    # --- deriva conceptual / desempeño (con el target, un lote después). El piso de la alerta usa el k que
+    # `python -m monitoreo.reporte --calibrar` eligió con la simulación (el menor con el que ningún lote
+    # normal de 2025 cae); el aviso usa k = 2 y pide 2 lotes seguidos. Solo la alerta reentrena.
+    Regla("ap_bajo", "modelo", "ap", "<", "piso_ap", 1, "Alta", "Tech Lead (dueño del modelo)",
           "Disparar reentrenamiento.yml (ventana: histórico + lotes con target).", reentrenar=True),
-    Regla("p3_bajo", "modelo", "p_at_3_rel", "<", "piso_p3", 2, "Alta", "Tech Lead (dueño del modelo)",
+    Regla("p3_bajo", "modelo", "p_at_3_rel", "<", "piso_p3", 1, "Alta", "Tech Lead (dueño del modelo)",
           "Disparar reentrenamiento.yml; si sigue bajo tras reentrenar, evaluar el respaldo.", reentrenar=True),
+    Regla("ap_aviso", "modelo", "ap", "<", "aviso_ap", 2, "Media", "Tech Lead (dueño del modelo)",
+          "Aviso: AP bajo la media de la CV en 2 lotes seguidos, sin llegar al piso de la alerta. No reentrena; "
+          "vigilar el lote siguiente."),
+    Regla("p3_aviso", "modelo", "p_at_3_rel", "<", "aviso_p3", 2, "Media", "Tech Lead (dueño del modelo)",
+          "Aviso: p@3 relativa baja en 2 lotes seguidos, sin llegar al piso de la alerta. No reentrena."),
     # --- sistema (patrón batch: la latencia no tiene un SLA de negocio; se vigila que no empeore)
     Regla("latencia", "sistema", "latencia_p95_ms", ">", "x3_historico", 1, "Media", "Rol 2 (API)",
           "La latencia p95 triplicó la mediana de los lotes anteriores: revisar el modelo cargado y los "
@@ -82,17 +92,20 @@ REGLAS: list[Regla] = [
 
 
 def referencia_desempeno() -> dict:
-    """Nivel de desempeño esperado: CV del PSet 3 (lo que pide el enunciado).
+    """Nivel de desempeño esperado: la CV del PSet 3 (lo que pide el enunciado), más el multiplicador k.
 
-    Si el notebook 07 muestra falsas alarmas porque la CV es optimista para 2025 (el test ya dio AP
-    0.394 frente a 0.418), se recalibra con los primeros lotes etiquetados en
-    `monitoreo/referencia_desempeno.json`, y el cambio se registra en docs/cambios.md.
+    La media y la desviación son siempre las de la CV. `monitoreo/referencia_desempeno.json`
+    (`python -m monitoreo.reporte --calibrar`) guarda solo los `k_ap` y `k_p3` que salen de la simulación:
+    la σ de la CV no captura la variación entre años (el test 2025 ya quedó 0.024 bajo la CV), así que el
+    múltiplo que separa "ruido normal" de "deriva" se mide, no se toma de la curva normal. Sin el archivo,
+    k = 2 (el aviso).
     """
-    base = {"ap": [C.CV_AP_MEDIA, C.CV_AP_STD], "p_at_3": [C.CV_P3_MEDIA, C.CV_P3_STD], "origen": "CV PSet 3"}
+    base = {"ap": [C.CV_AP_MEDIA, C.CV_AP_STD], "p_at_3": [C.CV_P3_MEDIA, C.CV_P3_STD], "origen": "CV PSet 3",
+            "k_ap": K_AVISO, "k_p3": K_AVISO}
     ruta = D.RUTA_REFERENCIA.with_name("referencia_desempeno.json")
     if ruta.exists():
         import json
-        base |= json.loads(ruta.read_text())
+        base |= {k: v for k, v in json.loads(ruta.read_text()).items() if k in {"k_ap", "k_p3", "umbral_fuera_rango"}}
     return base
 
 
@@ -106,15 +119,21 @@ def _valor(monitoreo: pd.DataFrame, lote_id: str, metrica: str) -> float:
 
 
 def _umbral(r: Regla, fila, m: pd.DataFrame, referencia: dict | None, orden: list[str] | None) -> float:
-    if r.umbral == "piso_ap":
-        media, std = referencia_desempeno()["ap"]
+    if r.umbral in {"piso_ap", "aviso_ap"}:
+        ref_d = referencia_desempeno()
+        media, std = ref_d["ap"]
         se = _valor(m, fila["lote_id"], "ap_se")
-        return D.umbral_desempeno(media, std, se if np.isfinite(se) else 0.0)
-    if r.umbral == "piso_p3":
-        media, std = referencia_desempeno()["p_at_3"]
+        return D.umbral_desempeno(media, std, se if np.isfinite(se) else 0.0,
+                                  k=ref_d.get("k_ap", K_AVISO) if r.umbral == "piso_ap" else K_AVISO)
+    if r.umbral in {"piso_p3", "aviso_p3"}:
+        ref_d = referencia_desempeno()
+        media, std = ref_d["p_at_3"]
         techo = _techo_ref(referencia)
         se = _valor(m, fila["lote_id"], "p_at_3_rel_se")
-        return D.umbral_desempeno(media / techo, std / techo, se if np.isfinite(se) else 0.0)
+        return D.umbral_desempeno(media / techo, std / techo, se if np.isfinite(se) else 0.0,
+                                  k=ref_d.get("k_p3", K_AVISO) if r.umbral == "piso_p3" else K_AVISO)
+    if r.umbral == "sim_fuera_rango":
+        return float(referencia_desempeno().get("umbral_fuera_rango", UMBRAL_FUERA_RANGO))
     if r.umbral == "x3_historico":
         previos = m[(m["metrica"] == r.metrica) & (m["lote_id"] != fila["lote_id"])]
         if orden and fila["lote_id"] in orden:
@@ -222,16 +241,22 @@ def debe_reentrenar(nuevas: pd.DataFrame, historial: pd.DataFrame, lote_id: str,
     cada lote mientras siga baja. Si sigue baja, se vuelve a pedir cada COOLDOWN_LOTES + 1 lotes
     (tiempo para reentrenar, comparar, que una persona apruebe y ver el efecto).
 
-    Se deduce del historial de ALERTAS (k = lotes seguidos anteriores con alerta de desempeño):
-    se dispara si k es múltiplo de COOLDOWN_LOTES + 1 (k = 0 es el primer lote).
+    El desempeño de un lote se evalúa cuando llega su target, un lote después, y la alerta se guarda con el
+    `lote_id` del lote EVALUADO, no con el del lote que se procesa. Por eso la cuenta parte del lote evaluado
+    más antiguo de las alertas nuevas (`lote_id` de `nuevas`), no de `lote_id`: k = lotes seguidos anteriores
+    a ese con alerta de desempeño en el historial. Se dispara si k es múltiplo de COOLDOWN_LOTES + 1
+    (k = 0 es el primer lote). Los avisos (severidad Media) no cuentan: no reentrenan.
     """
     if nuevas.empty or not nuevas["reentrenar"].astype(bool).any():
         return False
-    if historial.empty or lote_id not in orden:
+    evaluado = nuevas.loc[nuevas["reentrenar"].astype(bool), "lote_id"]
+    evaluado = min(evaluado, key=lambda x: orden.index(x) if x in orden else len(orden))
+    if historial.empty or evaluado not in orden:
         return True
-    con_alerta = set(historial.loc[historial["metrica"].isin({r.metrica for r in REGLAS if r.reentrenar}), "lote_id"])
+    metricas = {r.metrica for r in REGLAS if r.reentrenar}
+    con_alerta = set(historial.loc[historial["metrica"].isin(metricas) & (historial["severidad"] == "Alta"), "lote_id"])
     k = 0
-    for previo in reversed(orden[:orden.index(lote_id)]):
+    for previo in reversed(orden[:orden.index(evaluado)]):
         if previo not in con_alerta:
             break
         k += 1
@@ -251,9 +276,13 @@ def emitir(alertas: pd.DataFrame) -> None:
 
 def tabla_reglas() -> pd.DataFrame:
     """La plantilla del enunciado, lista para el memo."""
-    texto = {"piso_ap": "media_CV − 2·√(std_CV²/5 + se_lote²)",
-             "piso_p3": "(p@3/techo): media_CV − 2·√(std_CV²/5 + se_lote²)",
-             "x3_historico": "3 × mediana de los lotes anteriores"}
+    ref_d = referencia_desempeno()
+    texto = {"piso_ap": f"media_CV − {ref_d.get('k_ap', K_AVISO):g}·√(std_CV²/5 + se_lote²)  (k de la simulación)",
+             "piso_p3": f"(p@3/techo): media_CV − {ref_d.get('k_p3', K_AVISO):g}·√(std_CV²/5 + se_lote²)  (k de la simulación)",
+             "aviso_ap": "media_CV − 2·√(std_CV²/5 + se_lote²)",
+             "aviso_p3": "(p@3/techo): media_CV − 2·√(std_CV²/5 + se_lote²)",
+             "x3_historico": "3 × mediana de los lotes anteriores",
+             "sim_fuera_rango": f"{ref_d.get('umbral_fuera_rango', UMBRAL_FUERA_RANGO):.1%} (máximo de los lotes normales, de la simulación)"}
     filas = []
     for r in REGLAS:
         d = asdict(r)

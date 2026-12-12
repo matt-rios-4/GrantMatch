@@ -88,14 +88,15 @@ def test_mitades_de_la_muestra_real_no_alertan(muestra):
 
 def test_referencia_del_ultimo_anio_evita_falsa_deriva_por_tendencia(muestra):
     """`anios_desde_inicio_award` crece con el tiempo: contra 2017-2019 el lote de 2024 'deriva'
-    (PSI ~2); contra 2023, no. Por eso la referencia es el último año de train."""
+    (PSI > 0.25; sin contar los faltantes, ~2: en esta muestra el 82 % de la feature falta y ese bin lo diluye);
+    contra 2023, no. Por eso la referencia es el último año de train."""
     f = D.features(muestra)
     anio = muestra["publication_year"]
     lote = f[anio == 2024].reset_index(drop=True)
     vieja = D.pruebas(D.construir_referencia(f[anio.between(2017, 2019)].reset_index(drop=True)), lote)
     reciente = D.pruebas(D.construir_referencia(f[anio == 2023].reset_index(drop=True)), lote)
     psi = lambda t: t.set_index("feature").loc["anios_desde_inicio_award", "psi"]  # noqa: E731
-    assert psi(vieja) > 1.0 > D.PSI_ALERTA > psi(reciente)
+    assert psi(vieja) > D.PSI_ALERTA > psi(reciente)
 
 
 def test_lote_con_deriva_alerta_en_las_features_alteradas(ref):
@@ -169,11 +170,19 @@ def _hist(valores_ap):
                          for f in (_fila(lote, "ap", ap), _fila(lote, "ap_se", 0.0))])
 
 
-def test_alerta_de_desempeno_respeta_la_ventana_de_2_lotes():
+def _con_k(monkeypatch, k_ap):
+    monkeypatch.setattr(A, "referencia_desempeno", lambda: {
+        "ap": [C.CV_AP_MEDIA, C.CV_AP_STD], "p_at_3": [C.CV_P3_MEDIA, C.CV_P3_STD], "origen": "CV", "k_ap": k_ap})
+
+
+def test_alerta_con_k_de_la_simulacion_y_aviso_con_2_lotes(monkeypatch):
+    _con_k(monkeypatch, 3.0)   # piso de la alerta 0.4179 - 3*0.0032 = 0.408; del aviso (k=2), 0.411
     orden = ["a", "b", "c"]
-    assert A.evaluar(_hist({"a": 0.42, "b": 0.30, "c": 0.42}), "b", orden).empty
-    dos = A.evaluar(_hist({"a": 0.42, "b": 0.30, "c": 0.30}), "c", orden)
-    assert dos.iloc[0]["metrica"] == "ap" and dos.iloc[0]["reentrenar"]
+    caida = A.evaluar(_hist({"a": 0.42, "b": 0.30, "c": 0.42}), "b", orden)   # una caída fuerte alerta de inmediato
+    assert caida.iloc[0]["severidad"] == "Alta" and caida.iloc[0]["reentrenar"]
+    assert A.evaluar(_hist({"a": 0.42, "b": 0.41, "c": 0.42}), "b", orden).empty      # un lote entre los pisos: nada
+    aviso = A.evaluar(_hist({"a": 0.42, "b": 0.41, "c": 0.41}), "c", orden)           # dos seguidos: aviso, no reentrena
+    assert list(aviso["severidad"]) == ["Media"] and not aviso["reentrenar"].any()
 
 
 def test_alertas_tienen_las_columnas_del_contrato():
@@ -183,15 +192,25 @@ def test_alertas_tienen_las_columnas_del_contrato():
 
 
 def test_no_reentrena_en_cada_lote_mientras_siga_bajo():
+    # el AP de un lote se evalúa al procesar el SIGUIENTE: la alerta se guarda con el lote evaluado
     orden = ["a", "b", "c", "d", "e"]
     vals = {x: 0.30 for x in orden}
     hist_al = pd.DataFrame(columns=A.COLUMNAS)
     disparos = []
-    for lote in orden[1:]:
-        nuevas = A.evaluar(_hist(vals), lote, orden)
+    for previo, lote in zip(orden, orden[1:]):
+        nuevas = A.evaluar(_hist(vals), previo, orden)
+        assert set(nuevas["lote_id"]) == {previo}
         disparos.append(A.debe_reentrenar(nuevas, hist_al, lote, orden))
         hist_al = pd.concat([hist_al, nuevas[A.COLUMNAS]], ignore_index=True) if len(hist_al) else nuevas[A.COLUMNAS]
-    assert disparos == [True, False, False, True]          # b dispara; c y d esperan; e vuelve a pedirlo
+    assert disparos == [True, False, False, True]   # al procesar b (evalúa a); c y d esperan; e vuelve a pedirlo
+
+
+def test_los_avisos_no_cuentan_para_el_cooldown():
+    orden = ["a", "b", "c"]
+    aviso = pd.DataFrame([{"id_alerta": "x", "ts": "t", "lote_id": "a", "metrica": "ap", "valor": 0.4, "umbral": 0.41,
+                           "severidad": "Media", "destinatario": "d", "accion": "a"}])
+    nuevas = pd.DataFrame([{"lote_id": "b", "reentrenar": True}])
+    assert A.debe_reentrenar(nuevas, aviso, "c", orden)
 
 
 def test_features_correlacionadas_dan_una_sola_alerta():
@@ -271,10 +290,13 @@ def _lote_crudo(lote_id, n, semilla, deriva=False):
 def _simulacion(orden):
     lotes = pd.concat([_lote_crudo(lt, 3000, i, deriva=(lt == C.LOTE_DERIVA)) for i, lt in enumerate(orden, 1)],
                       ignore_index=True)
+    lotes["fecha_target_disponible"] = [R.fecha_de_lote(x) + pd.DateOffset(months=C.RETRASO_TARGET_LOTES)
+                                        for x in lotes["lote_id"]]
     train = _lote_crudo("train", 20_000, 0)
     ref = D.construir_referencia(D.features(train), grupos=train[C.GRUPO].to_numpy())
     rng = np.random.default_rng(0)
     pred = lotes[["lote_id", "work_key", "award_key"]].copy()
+    pred.insert(0, "id_prediccion", [f"p{i}" for i in range(len(pred))])
     pred["probabilidad"] = np.clip(lotes[C.TARGET] * 0.35 + rng.random(len(lotes)) * 0.5, 0, 1)
     pred["decision"] = np.where(pred["probabilidad"] >= C.UMBRAL, C.DECISION_POSITIVA, C.DECISION_NEGATIVA)
     pred["latencia_ms"], pred["respaldo"] = rng.gamma(2, 1, len(pred)), False
@@ -303,6 +325,8 @@ def test_simular_no_escribe_y_solo_alerta_el_lote_con_deriva(tmp_path, monkeypat
 
 def test_correr_de_punta_a_punta_en_modo_local(tmp_path, monkeypatch, nivel_sintetico):
     monkeypatch.setenv("GRANTMATCH_MONITOREO_LOCAL", "1")
+    monkeypatch.setitem(S.POR_LOTE, S.TABLA_EVALUACION, tmp_path / "evaluacion")   # sin tocar data/ real
+    monkeypatch.setitem(S.ARCHIVO, S.TABLA_EVALUACION, tmp_path / "evaluacion.parquet")
     for tabla, nombre in [(C.TABLA_LOTES, "lotes.parquet"), (C.TABLA_PREDICCIONES, "pred.parquet"),
                           (C.TABLA_MONITOREO, "monitoreo.csv"), (C.TABLA_ALERTAS, "alertas.csv")]:
         monkeypatch.setitem(S.ARCHIVO, tabla, tmp_path / nombre)
@@ -395,18 +419,50 @@ def test_lee_las_tablas_del_rol1_un_parquet_por_lote(tmp_path, monkeypatch):
     assert list(S.leer(C.TABLA_LOTES, ["2025-02"])["work_key"]) == ["w9"]
 
 
-def test_calibrar_usa_los_primeros_lotes_etiquetados(tmp_path, nivel_sintetico):
+def test_calibrar_elige_el_menor_k_sin_falsas_alarmas(tmp_path, nivel_sintetico):
     from monitoreo import reporte as Rp
 
-    lotes, pred, ref = _simulacion(["2025-01", "2025-02", "2025-03", "2025-04", C.LOTE_DERIVA])
-    mon, _, _ = R.simular(lotes, pred, ref, ["2025-01", "2025-02", "2025-03", "2025-04", C.LOTE_DERIVA])
+    orden = ["2025-01", "2025-02", "2025-03", "2025-04", C.LOTE_DERIVA]
+    lotes, pred, ref = _simulacion(orden)
+    mon, _, _ = R.simular(lotes, pred, ref, orden)
     nueva = Rp.calibrar(mon, ref)
-    des = Rp.desempeno(mon, ref).loc[["2025-01", "2025-02", "2025-03"]]
-    assert np.isclose(nueva["ap"][0], des["ap"].mean())
-    assert np.isclose(nueva["ap"][1], des["ap"].std(ddof=1) * np.sqrt(C.N_FOLDS / 3))
-    assert nueva["origen"].startswith("primeros 3 lotes")
-    # en DEMO no escribe nada en el repositorio y el memo explica la decisión
+    des = Rp.desempeno(mon, ref).drop(index=C.LOTE_DERIVA)
+    k = nueva["k_ap"]
+    sigma = np.sqrt(C.CV_AP_STD ** 2 / C.N_FOLDS + des["ap_se"] ** 2)
+    media = nueva["ap"][0]
+    assert k % 0.5 == 0 and k >= A.K_AVISO
+    assert (des["ap"] >= media - k * sigma).all()                       # ningún lote normal cae
+    if k > A.K_AVISO:
+        assert (des["ap"] < media - (k - 0.5) * sigma).any()            # y es el menor entero/medio
+    assert nueva["ap"] == A.referencia_desempeno()["ap"]              # la media y σ no se recalibran: siguen siendo la referencia
+    assert len(nueva["calibracion"]["tabla"]) == 4
+    # en DEMO no escribe nada en el repositorio
+    ruta = D.RUTA_REFERENCIA.with_name("referencia_desempeno.json")
+    antes = ruta.read_bytes() if ruta.exists() else None
     r = Rp.generar(tmp_path, demo=True, calibrar_desempeno=True)
-    assert not D.RUTA_REFERENCIA.with_name("referencia_desempeno.json").exists()
-    assert "la referencia de desempeño son los primeros lotes" in (tmp_path / "memo_rol3.md").read_text(encoding="utf-8")
+    assert (ruta.read_bytes() if ruta.exists() else None) == antes
+    assert "Falsas alarmas y cómo se calibró el umbral" in (tmp_path / "memo_rol3.md").read_text(encoding="utf-8")
     assert r["falsas_alarmas_desempeno"] == 0
+
+
+def test_unir_target_rechaza_un_label_del_futuro():
+    lote = pd.DataFrame({"lote_id": "x", "work_key": ["w"], "award_key": ["a"], C.TARGET: [1],
+                         "fecha_target_disponible": [pd.Timestamp("2025-03-01")]})
+    pred = pd.DataFrame({"id_prediccion": ["p"], "lote_id": "x", "work_key": ["w"], "award_key": ["a"]})
+    assert R.unir_target(pred, lote, None, pd.Timestamp("2025-02-01")).empty
+    assert len(R.unir_target(pred, lote, None, pd.Timestamp("2025-03-01"))) == 1
+    ev = pd.DataFrame({"id_prediccion": ["p"], C.TARGET: [0], "fecha_target_disponible": [pd.Timestamp("2025-03-01")]})
+    assert R.unir_target(pred, lote, ev, pd.Timestamp("2025-03-01"))[C.TARGET].iloc[0] == 0   # manda PROD.EVALUACION
+    cierre = R.reloj(C.LOTE_DERIVA, cierre=True)
+    assert cierre == R.fecha_de_lote(C.LOTE_DERIVA) + pd.DateOffset(months=C.RETRASO_TARGET_LOTES)
+
+
+def test_psi_de_faltantes_es_un_bin_propio():
+    r = D.construir_referencia(_feats(5_000, 0))
+    info = r["numericas"]["coseno_embeddings"]
+    f = _feats(2_000, 1)
+    f["coseno_embeddings"] = np.nan                       # el texto llega vacío en el 100 % de los pares
+    t = D.pruebas(r, f).set_index("feature").loc["coseno_embeddings"]
+    assert info["faltantes"] > 0.7 and t["psi"] > D.PSI_ALERTA and t["alerta"]
+    sin_cambio = D.pruebas(r, _feats(2_000, 2)).set_index("feature").loc["coseno_embeddings"]
+    assert not sin_cambio["alerta"]

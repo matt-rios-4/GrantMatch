@@ -46,11 +46,41 @@ def lote_anterior(lote_id: str, orden: list[str] = ORDEN) -> str | None:
     return orden[i] if i >= 0 else None
 
 
-def unir_target(pred: pd.DataFrame, lote: pd.DataFrame) -> pd.DataFrame:
-    """Predicciones unidas a su label (el target que ya llegó)."""
+def fecha_de_lote(lote_id: str, orden: list[str] = ORDEN) -> pd.Timestamp:
+    """Primer día del mes del lote (igual que `src.lotes.fecha_de_lote` del Rol 1)."""
+    return pd.Timestamp(C.ANIO_TEST, 1, 1) + pd.DateOffset(months=orden.index(lote_id))
+
+
+def reloj(lote_id: str, cierre: bool = False, orden: list[str] = ORDEN) -> pd.Timestamp:
+    """La fecha "de hoy" de la simulación al procesar `lote_id`: la del lote. Con `cierre` el reloj se
+    adelanta RETRASO_TARGET_LOTES meses (el fin de la simulación), que es cuando llega el target del último
+    lote: por eso solo el último lote (o el alterado) se evalúa a sí mismo."""
+    return fecha_de_lote(lote_id, orden) + (pd.DateOffset(months=C.RETRASO_TARGET_LOTES) if cierre else pd.DateOffset(0))
+
+
+def unir_target(pred: pd.DataFrame, lote: pd.DataFrame, evaluacion: pd.DataFrame | None = None,
+                hoy: pd.Timestamp | None = None) -> pd.DataFrame:
+    """Predicciones unidas a su label, solo si el target ya llegó a la fecha `hoy`.
+
+    El label sale de PROD.EVALUACION (la que llena el Rol 1 cuando el reloj alcanza
+    `fecha_target_disponible`); si esa tabla no tiene el lote (p. ej. el cierre, que Kestra monitorea antes
+    de que el Rol 1 una el último target) se toma de PROD.LOTES. En ambos casos se exige
+    `fecha_target_disponible <= hoy`: nunca se usa un label del futuro. Si no, devuelve vacío.
+    """
     if pred.empty or lote.empty:
         return pd.DataFrame()
-    return pred.drop(columns=[C.TARGET], errors="ignore").merge(lote[C.LLAVES + [C.TARGET]], on=C.LLAVES)
+    base = pred.drop(columns=[C.TARGET, "fecha_target_disponible"], errors="ignore")
+    if evaluacion is not None and not evaluacion.empty:
+        df = base.merge(evaluacion[["id_prediccion", C.TARGET, "fecha_target_disponible"]], on="id_prediccion")
+    else:
+        if "fecha_target_disponible" not in lote:
+            raise ValueError("PROD.LOTES no trae fecha_target_disponible: no se puede validar el horizonte")
+        df = base.merge(lote[C.LLAVES + [C.TARGET, "fecha_target_disponible"]], on=C.LLAVES)
+    if hoy is not None and len(df) and (pd.to_datetime(df["fecha_target_disponible"]) > hoy).any():
+        log.warning("El target de %s llega el %s, después de la fecha de la simulación (%s): no se evalúa todavía.",
+                    df["lote_id"].iloc[0], pd.to_datetime(df["fecha_target_disponible"]).max().date(), hoy.date())
+        return pd.DataFrame()
+    return df.drop(columns="fecha_target_disponible")
 
 
 def procesar_lote(lote_id: str, lote: pd.DataFrame, pred: pd.DataFrame, ref: dict,
@@ -115,7 +145,9 @@ def correr(lote_id: str, cierre: bool = False) -> dict:
         raise SystemExit(f"El lote {lote_id} no tiene filas en LOTES o PREDICCIONES: ¿corrió produccion_lotes?")
     previo = lote_anterior(lote_id)
     a_evaluar = [x for x in [previo] + ([lote_id] if cierre else []) if x]
-    etiquetadas = {ev: unir_target(S.leer(C.TABLA_PREDICCIONES, [ev]), S.leer(C.TABLA_LOTES, [ev]))
+    hoy = reloj(lote_id, cierre)
+    etiquetadas = {ev: unir_target(S.leer(C.TABLA_PREDICCIONES, [ev]), S.leer(C.TABLA_LOTES, [ev]),
+                                   S.leer(S.TABLA_EVALUACION, [ev]), hoy)
                    for ev in a_evaluar}
     prob_ref = None
     if lote_id != LOTE_REFERENCIA_PRED:
@@ -133,9 +165,11 @@ def correr(lote_id: str, cierre: bool = False) -> dict:
     return resumen
 
 
-def simular(lotes: pd.DataFrame, pred: pd.DataFrame, ref: dict, orden: list[str] = ORDEN):
+def simular(lotes: pd.DataFrame, pred: pd.DataFrame, ref: dict, orden: list[str] = ORDEN,
+            evaluacion: pd.DataFrame | None = None):
     """Todos los lotes en memoria, en orden, sin escribir nada: para el notebook 07 y las pruebas.
-    Devuelve (MONITOREO, ALERTAS, resúmenes) como quedarían en las tablas."""
+    Devuelve (MONITOREO, ALERTAS, resúmenes) como quedarían en las tablas. `evaluacion` es PROD.EVALUACION
+    (si no, el label sale de `lotes`); el último lote se procesa con `cierre` (reloj adelantado)."""
     mon = pd.DataFrame(columns=M.COLUMNAS)
     al = pd.DataFrame(columns=A.COLUMNAS + ["regla", "reentrenar"])
     resumenes = []
@@ -143,7 +177,10 @@ def simular(lotes: pd.DataFrame, pred: pd.DataFrame, ref: dict, orden: list[str]
     p_ref = pred.loc[pred["lote_id"] == LOTE_REFERENCIA_PRED, "probabilidad"]
     for lote_id in presentes:
         a_evaluar = [x for x in [lote_anterior(lote_id, presentes)] + ([lote_id] if lote_id == presentes[-1] else []) if x]
-        etiquetadas = {ev: unir_target(pred[pred["lote_id"] == ev], lotes[lotes["lote_id"] == ev]) for ev in a_evaluar}
+        hoy = reloj(lote_id, lote_id == presentes[-1])
+        etiquetadas = {ev: unir_target(pred[pred["lote_id"] == ev], lotes[lotes["lote_id"] == ev],
+                                       None if evaluacion is None else evaluacion[evaluacion["lote_id"] == ev], hoy)
+                       for ev in a_evaluar}
         m, nuevas, r = procesar_lote(lote_id, lotes[lotes["lote_id"] == lote_id].reset_index(drop=True),
                                      pred[pred["lote_id"] == lote_id].reset_index(drop=True), ref, etiquetadas,
                                      mon, al, p_ref if lote_id != LOTE_REFERENCIA_PRED else None, presentes)

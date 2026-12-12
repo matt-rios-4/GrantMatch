@@ -2,12 +2,14 @@
 
     python -m monitoreo.reporte            # con los datos reales (PROD.* o data/produccion/)
     python -m monitoreo.reporte --demo     # lotes sintéticos, todo en una carpeta temporal
-    python -m monitoreo.reporte --calibrar # referencia de desempeño = 3 primeros lotes etiquetados
+    python -m monitoreo.reporte --calibrar # elige k con la simulación y lo guarda en referencia_desempeno.json
 
-`--calibrar` existe porque la CV del PSet 3 (AP 0.418) es optimista para 2025: el Rol 1 midió AP de
-0.362 a 0.415 en los lotes sin alterar, así que contra la CV casi todos los meses darían falsas
-alarmas de desempeño. Escribe monitoreo/referencia_desempeno.json (que alertas.py ya lee) y rehace la
-simulación. Es una decisión que se documenta en el memo, no un ajuste silencioso.
+`--calibrar` elige el multiplicador k del piso de desempeño: el menor k entero o medio (2; 2.5; 3; ...) con el
+que ningún lote normal de 2025 queda bajo `media_CV − k·σ_total`, con σ_total = √(σ_CV²/5 + se_lote²). La
+referencia sigue siendo la CV del PSet 3 (lo que pide el enunciado); lo que sale de la simulación es k: la σ de
+la CV no captura la variación entre años (el test 2025 ya quedó 0.024 bajo la CV en el PSet 3), así que el
+múltiplo que separa ruido de deriva se mide, no se toma de la normal. Escribe monitoreo/referencia_desempeno.json
+(que alertas.py ya lee), con la tabla AP/piso por lote, y rehace la simulación.
 
 Escribe:
 - docs/monitoreo.csv y docs/alertas.csv: la exportación de PROD.MONITOREO y PROD.ALERTAS si Kestra
@@ -74,7 +76,8 @@ def cargar(demo: bool = False):
     mon, al = S.leer(C.TABLA_MONITOREO), S.leer(C.TABLA_ALERTAS)
     if not mon.empty:
         return lotes, pred, ref, mon, al, "PROD.MONITOREO / PROD.ALERTAS (corridas de Kestra)"
-    mon, al, _ = R.simular(lotes, pred, ref)
+    ev = S.leer(S.TABLA_EVALUACION)
+    mon, al, _ = R.simular(lotes, pred, ref, evaluacion=ev if len(ev) else None)
     return lotes, pred, ref, mon, al, "simulación con la lógica de Kestra (correr.simular)"
 
 
@@ -96,9 +99,12 @@ def desempeno(mon: pd.DataFrame, ref: dict) -> pd.DataFrame:
     if "ap" in des:
         se_ap = des["ap_se"].fillna(0) if "ap_se" in des else pd.Series(0.0, index=des.index)
         se_p3 = des["p_at_3_rel_se"].fillna(0) if "p_at_3_rel_se" in des else pd.Series(0.0, index=des.index)
-        des["piso_ap"] = [D.umbral_desempeno(*ref_d["ap"], s) for s in se_ap]
-        des["piso_p3_rel"] = [D.umbral_desempeno(ref_d["p_at_3"][0] / techo, ref_d["p_at_3"][1] / techo, s)
-                              for s in se_p3]
+        k_ap, k_p3 = ref_d.get("k_ap", A.K_AVISO), ref_d.get("k_p3", A.K_AVISO)
+        pr = (ref_d["p_at_3"][0] / techo, ref_d["p_at_3"][1] / techo)
+        des["piso_ap"] = [D.umbral_desempeno(*ref_d["ap"], s, k=k_ap) for s in se_ap]
+        des["aviso_ap"] = [D.umbral_desempeno(*ref_d["ap"], s, k=A.K_AVISO) for s in se_ap]
+        des["piso_p3_rel"] = [D.umbral_desempeno(*pr, s, k=k_p3) for s in se_p3]
+        des["aviso_p3_rel"] = [D.umbral_desempeno(*pr, s, k=A.K_AVISO) for s in se_p3]
     return des
 
 
@@ -169,7 +175,9 @@ def fig_desempeno(mon: pd.DataFrame, ref: dict, ruta: Path | None = None):
                    alpha=0.2, label=f"media CV ± 2·std/√5 ({ref_d['origen']})")
         if len(des_t):
             ax.errorbar(des_t.index, des_t[m], yerr=2 * des_t[f"{m}_se"].fillna(0), fmt="o-", label=f"{m} ± 2 se")
-            ax.plot(des_t.index, des_t[piso], "r--", lw=1, label="piso de alerta")
+            ax.plot(des_t.index, des_t[piso], "r--", lw=1, label="piso de alerta (k de la simulación)")
+            ax.plot(des_t.index, des_t[piso.replace("piso", "aviso")], color="orange", ls=":", lw=1,
+                    label="piso del aviso (k = 2)")
             bajo = des_t[m] < des_t[piso]
             ax.scatter(des_t.index[bajo], des_t.loc[bajo, m], s=140, facecolors="none", edgecolors="red")
         ax.set_title(m)
@@ -220,7 +228,8 @@ def resultados(lotes: pd.DataFrame, pred: pd.DataFrame, ref: dict, mon: pd.DataF
     des_n = des_t.loc[[x for x in des_t.index if x != C.LOTE_DERIVA]]
     al = al if len(al) else pd.DataFrame(columns=A.COLUMNAS)
     es_psi = al["metrica"].astype(str).str.startswith("psi[")
-    es_des = al["metrica"].isin(DESEMPENO_ALERTA)
+    es_des = al["metrica"].isin(DESEMPENO_ALERTA) & (al["severidad"] == "Alta")   # los avisos (Media) no reentrenan
+    es_aviso = al["metrica"].isin(DESEMPENO_ALERTA) & (al["severidad"] == "Media")
     r = {
         "lotes": [x for x in ORDEN if x in set(lotes["lote_id"])],
         "pares_por_lote": lotes.groupby("lote_id").size(),
@@ -229,6 +238,17 @@ def resultados(lotes: pd.DataFrame, pred: pd.DataFrame, ref: dict, mon: pd.DataF
         "feature_psi_max_normales": psi[normales].max(axis=1).idxmax() if normales and len(psi) else None,
         "alertas_deriva_normales": int((es_psi & (al["lote_id"] != C.LOTE_DERIVA)).sum()),
         "falsas_alarmas_desempeno": int((es_des & al["lote_id"].isin(des_n.index)).sum()),
+        "avisos_normales": al.loc[es_aviso & al["lote_id"].isin(des_n.index), ["lote_id", "metrica"]]
+                             .drop_duplicates().sort_values("lote_id").values.tolist(),
+        "tabla_pisos": des_t[[c for c in ["ap", "ap_se", "piso_ap", "aviso_ap", "p_at_3_rel", "piso_p3_rel"]
+                              if c in des_t]].assign(k_necesario=lambda t: (A.referencia_desempeno()["ap"][0] - t["ap"]) /
+                              np.sqrt(A.referencia_desempeno()["ap"][1] ** 2 / C.N_FOLDS + t["ap_se"].fillna(0) ** 2)),
+        "k_ap": A.referencia_desempeno().get("k_ap", A.K_AVISO),
+        "k_p3": A.referencia_desempeno().get("k_p3", A.K_AVISO),
+        "calibracion": A.referencia_desempeno().get("calibracion"),
+        "umbral_fuera_rango": A.referencia_desempeno().get("umbral_fuera_rango", A.UMBRAL_FUERA_RANGO),
+        "max_fuera_rango_normales": float(mon.loc[(mon["metrica"] == "pct_fuera_de_rango")
+                                                  & (mon["lote_id"] != C.LOTE_DERIVA), "valor"].max()),
         "ap_min": float(des_n["ap"].min()) if len(des_n) else np.nan,
         "ap_max": float(des_n["ap"].max()) if len(des_n) else np.nan,
         "p3rel_min": float(des_n["p_at_3_rel"].min()) if len(des_n) else np.nan,
@@ -238,10 +258,6 @@ def resultados(lotes: pd.DataFrame, pred: pd.DataFrame, ref: dict, mon: pd.DataF
         "origen_referencia_desempeno": A.referencia_desempeno()["origen"],
         "referencia_desempeno": A.referencia_desempeno(),
     }
-    # alternativa: referencia con los 3 primeros lotes etiquetados (solo se propone, no se escribe)
-    ini = des_n.head(3)
-    if len(ini) == 3:
-        r["alternativa_ap"] = (float(ini["ap"].mean()), float(ini["ap"].std(ddof=1)))
     # el lote con deriva
     d = C.LOTE_DERIVA
     al_d = al[al["lote_id"] == d]
@@ -251,7 +267,13 @@ def resultados(lotes: pd.DataFrame, pred: pd.DataFrame, ref: dict, mon: pd.DataF
     r["piso_ap_deriva"] = float(des.loc[d, "piso_ap"]) if d in des_t.index else np.nan
     r["senal_temprana"] = bool(np.isfinite(r["psi_prediccion_deriva"]) and r["psi_prediccion_deriva"] >= D.PSI_ALERTA)
     cambian = bool(es_psi[al["lote_id"] == d].any())
-    cae = bool(es_des[al["lote_id"] == d].any()) if d in des_t.index else None
+    cae = bool((es_des & (al["lote_id"] == d)).any()) if d in des_t.index else None
+    r["alerta_desempeno_en"] = next((x for x in ORDEN if (es_des & (al["lote_id"] == x)).any()), None)
+    r["reentrena_al_procesar"] = None   # el lote que se procesa cuando llega ese target (el siguiente; el último, con cierre)
+    if r["alerta_desempeno_en"]:
+        i = ORDEN.index(r["alerta_desempeno_en"])
+        r["reentrena_al_procesar"] = ORDEN[min(i + C.RETRASO_TARGET_LOTES, len(ORDEN) - 1)]
+
     r["diagnostico_deriva"] = D.diagnostico(cambian, cae)[0]
     top = psi[d].sort_values(ascending=False).head(3) if d in psi.columns else pd.Series(dtype=float)
     r["top_psi_deriva"] = [(f, float(v)) for f, v in top.items()]
@@ -312,23 +334,16 @@ def _fila_subgrupo(sub: pd.DataFrame, nombre: str) -> tuple[str, str, str, str]:
 def memo(r: dict, fuente: str) -> str:
     """§7 (parte de monitoreo) y §8.1–8.2, con los números de `resultados`."""
     falsas = r["falsas_alarmas_desempeno"]
-    if falsas:
-        alt = r.get("alternativa_ap")
-        txt_falsas = (f"En los lotes sin alterar hubo **{falsas} falsa(s) alarma(s)** de desempeño: la CV en "
-                      "submuestra es optimista para 2025 (el test del PSet 3 ya había dado AP 0.394). La corrección "
-                      "propuesta es recalibrar la referencia con los 3 primeros lotes etiquetados"
-                      + (f" (AP {_n(alt[0])} ± {_n(alt[1])})" if alt else "")
-                      + " (`python -m monitoreo.reporte --calibrar`) y registrarlo en `docs/cambios.md`.")
-    else:
-        txt_falsas = ("En los lotes sin alterar **no hubo falsas alarmas** de desempeño "
-                      f"(referencia: {r['origen_referencia_desempeno']}).")
-    if r["origen_referencia_desempeno"].startswith("primeros"):
-        ref_d = r["referencia_desempeno"]
-        txt_falsas = ("**Decisión: la referencia de desempeño son los primeros lotes etiquetados, no la CV.** La CV "
-                      "del PSet 3 es optimista para 2025 (el test ya había dado AP 0.394 frente a 0.418), y contra "
-                      "ella casi todos los meses caían bajo el piso: el monitoreo habría pedido reentrenar sin que "
-                      f"nada cambiara. Referencia usada ({r['origen_referencia_desempeno']}): AP "
-                      f"{_n(ref_d['ap'][0])} ± {_n(ref_d['ap'][1])}. " + txt_falsas)
+    k_ap, k_p3 = r["k_ap"], r["k_p3"]
+    avisos = r["avisos_normales"]
+    txt_avisos = ("; ".join(f"`{m}` en {l}" for l, m in avisos) if avisos else "ninguno")
+    cal = r.get("calibracion") or {}
+    tabla_k = _tabla_pisos_md(r["tabla_pisos"], cal)
+    tp = r["tabla_pisos"].drop(index=C.LOTE_DERIVA, errors="ignore")
+    n_k2, n_norm = int((tp["k_necesario"] > A.K_AVISO).sum()), len(tp)
+    txt_falsas = (
+        f"**Falsas alarmas de desempeño que piden reentrenar en los lotes sin alterar: {falsas}.** "
+        f"Se explican en la sección de falsas alarmas y calibración de más abajo.")
     rc = r.get("referencia_comparada")
     txt_ref = (f"en el primer lote de 2025, `{rc[0]}` da PSI {_n(rc[1], 2)} contra 2017–2024 y {_n(rc[2], 2)} "
                "contra 2024." if rc else "(se calcula al correr el reporte con `pares_train.parquet` presente).")
@@ -378,24 +393,60 @@ percentil 95 del PSI de un lote del mismo tamaño sacado de la referencia (el ru
 publicación) y las categorías con < 1 % se juntan: sin esos dos ajustes, dos mitades de la muestra daban PSI de
 0.15 a 0.24 por puro ruido; con ellos, ninguna pasa de 0.06.
 
-**Deriva conceptual.** Cada lote se compara con la CV del PSet 3 (AP {C.CV_AP_MEDIA:.3f} ± {C.CV_AP_STD:.3f},
-p@3 {C.CV_P3_MEDIA:.3f} ± {C.CV_P3_STD:.3f}). Piso: `media − 2·√(std_CV²/5 + se_lote²)`: `std_CV/√5` es la
-incertidumbre de la media de la CV y `se_lote` el ruido del lote. Exige 2 lotes seguidos bajo el piso. El AP se
-compara directo (la tasa de positivos es fija, 1:4); la p@3, relativa a su techo, que cambia por mes (en estos
-lotes, de {_n(r['techo_min'])} a {_n(r['techo_max'])}). {txt_falsas}
+**Deriva conceptual.** La referencia es la CV del PSet 3, como pide el enunciado (AP {C.CV_AP_MEDIA:.3f} ± {C.CV_AP_STD:.3f},
+p@3 {C.CV_P3_MEDIA:.3f} ± {C.CV_P3_STD:.3f}). Piso de cada lote: `media_CV − k·σ_total`, con
+`σ_total = √(σ_CV²/5 + se_lote²)`: `σ_CV/√5` es la incertidumbre de la media de la CV y `se_lote` el ruido del
+lote (bootstrap de publicaciones). Hay dos niveles:
+- **Alerta (severidad Alta, dispara el reentrenamiento):** un lote con AP < `media_CV − k·σ_total`, con **k = {k_ap:g}** para
+  el AP y **k = {k_p3:g}** para la p@3 relativa a su techo (que cambia por mes: en estos lotes, de {_n(r['techo_min'])} a
+  {_n(r['techo_max'])}). Los k los elige la simulación, no la curva normal.
+- **Aviso (severidad Media, no reentrena):** AP < `media_CV − 2·σ_total` durante 2 lotes seguidos.
+
+{txt_falsas}
+
+### Falsas alarmas y cómo se calibró el umbral
+
+**Por qué k sale de la simulación.** Con k = 2 (el 95 % de una normal) y la σ de la CV, {n_k2} de los {n_norm} lotes normales
+con target de 2025 habrían pedido reentrenar sin que nada cambiara. La σ de la CV mide la variación entre
+pliegues del mismo período; no captura la variación entre años ni entre meses: el test de 2025 ya había quedado
+0.024 bajo la CV en el PSet 3. Por eso el multiplicador se mide: **k es el menor valor entero o medio (2; 2.5; 3; …) con
+el que ningún lote normal de 2025 cae bajo el piso** (`python -m monitoreo.reporte --calibrar`, resultado en
+`monitoreo/referencia_desempeno.json`). Con la referencia fija en la CV, el AP necesario fue k = {k_ap:g} y para la p@3
+relativa k = {k_p3:g}. El lote alterado `{C.LOTE_DERIVA}` no entra en la calibración.
+
+{tabla_k}
+
+**Falsas alarmas documentadas (avisos).** Con el piso del aviso (k = 2, 2 lotes seguidos) los lotes sin alterar dieron:
+{txt_avisos}. Son las falsas alarmas que el enunciado pide documentar: el aviso las ve, no reentrena, y la
+alerta (k = {k_ap:g}) las deja pasar. Costo de la calibración: el piso queda más bajo y la alerta llega más tarde ante
+una caída lenta, pero sigue atrapando una caída grande (`{C.LOTE_DERIVA}`: AP {_n(r['ap_deriva'])}, piso
+{_n(r['piso_ap_deriva'])}).
+
+**Ruido de datos: `pct_fuera_de_rango`.** Con el umbral fijo de 5 %, `authors_count` salía de rango en lotes normales
+(máximo en los lotes sin alterar: {_pct(r['max_fuera_rango_normales'])}): el rango se calcula con 2024 y el 0.1 %–99.9 % de
+una feature de cola larga se queda corto en meses normales. Por la misma lógica (el umbral sale de la simulación) **la alerta pasa a {_pct(r['umbral_fuera_rango'])}**, el máximo de los
+lotes normales redondeado al medio punto; sigue siendo de severidad Baja (informativa).
+
+**Horizonte del target.** El monitoreo lee el label de `PROD.EVALUACION` (lo que el Rol 1 une cuando el reloj
+alcanza `fecha_target_disponible`) y exige `fecha_target_disponible ≤ reloj`; si la tabla no tiene el lote, lo toma de
+`PROD.LOTES` con la misma validación. El reloj es la fecha del lote que se procesa. Con `--cierre` (el último lote,
+`{C.LOTE_DERIVA}`) **el reloj se adelanta un mes, al fin de la simulación**, que es cuando llega el target del último lote:
+así se evalúa a sí mismo, y es la única excepción.
 
 **Tabla de alertas** (`A.tabla_reglas()`):
 
 {_tabla_reglas_md()}
 
-**Cuándo se reentrena.** Solo las alertas de desempeño piden reentrenar; la deriva de datos sola no (enunciado
-7.1). Se pide en el primer lote en que se cumple la alerta y, si sigue baja, cada 3 lotes: es lo que toma
-reentrenar, aprobar y ver el efecto.
+**Cuándo se reentrena.** Solo las alertas de desempeño (Alta) piden reentrenar; los avisos y la deriva de datos
+sola no (enunciado 7.1). Se pide en el primer lote en que se cumple la alerta y, si sigue baja, cada 3 lotes: es lo
+que toma reentrenar, aprobar y ver el efecto. En la simulación la primera alerta de desempeño es la de
+`{r['alerta_desempeno_en']}` y el reentrenamiento se dispara al procesar `{r['reentrena_al_procesar']}`.
 
 **Resultados** (`07_psi_por_lote.png`, `07_desempeno_por_lote.png`):
 - **Lotes sin alterar ({len([x for x in r['lotes'] if x != C.LOTE_DERIVA])}):** PSI máximo
   {_n(r['psi_max_normales'])} (`{r['feature_psi_max_normales']}`), con PSI nulo máximo {_n(r['psi_nulo_max_normales'])}.
-  Alertas de deriva: **{r['alertas_deriva_normales']}**. Falsas alarmas de desempeño: **{falsas}**.
+  Alertas de deriva: **{r['alertas_deriva_normales']}**. Falsas alarmas de desempeño que reentrenan: **{falsas}**;
+  avisos: {txt_avisos}.
 - **Desempeño:** AP mensual de {_n(r['ap_min'])} a {_n(r['ap_max'])}; p@3 relativa de {_n(r['p3rel_min'])} a
   {_n(r['p3rel_max'])}.
 - **Lote con deriva `{C.LOTE_DERIVA}`:** disparó {alertas_d}. Las features que más se movieron: {top}. El PSI de
@@ -442,6 +493,17 @@ y el **{_pct(r.get('fn_sobre_costo', np.nan))}** del costo vino de falsos negati
 """
 
 
+def _tabla_pisos_md(t: pd.DataFrame, cal: dict) -> str:
+    """AP de cada lote frente a su piso de alerta (k de la simulación) y de aviso (k = 2)."""
+    filas = ["| Lote | AP | se (bootstrap) | k necesario | Piso del aviso (k = 2) | Piso de la alerta | Resultado |",
+             "|---|---|---|---|---|---|---|"]
+    for lote, f in t.iterrows():
+        marca = "**ALERTA**" if f["ap"] < f["piso_ap"] else "bajo el aviso" if f["ap"] < f["aviso_ap"] else "normal"
+        filas.append(f"| {lote} | {_n(f['ap'])} | {_n(f.get('ap_se'), 4)} | {_n(f['k_necesario'], 1)} | "
+                     f"{_n(f['aviso_ap'])} | {_n(f['piso_ap'])} | {marca} |")
+    return "\n".join(filas)
+
+
 def _tabla_reglas_md() -> str:
     t = A.tabla_reglas()
     filas = ["| Métrica | Umbral | Ventana | Severidad | Quién la recibe | Acción | ¿Reentrena? |",
@@ -456,22 +518,47 @@ def _tabla_reglas_md() -> str:
 # ---------------------------------------------------------------- calibración
 
 
-def calibrar(mon: pd.DataFrame, ref: dict, n_lotes: int = 3) -> dict:
-    """Referencia de desempeño con los primeros `n_lotes` lotes etiquetados sin alterar.
+K_MAX = 20.0
 
-    `umbral_desempeno` usa std/√5 como incertidumbre de la media (la de la CV de 5 pliegues). Con n
-    lotes esa incertidumbre es std_lotes/√n, así que se guarda std_lotes·√(5/n) para que el piso
-    quede bien escalado. La p@3 se guarda en su escala cruda (techo del train × p@3 relativa)."""
-    des = desempeno(mon, ref)
-    des = des.dropna(subset=["ap"]).loc[lambda d: d.index != C.LOTE_DERIVA].head(n_lotes)
-    if len(des) < n_lotes:
-        raise SystemExit(f"Hacen falta {n_lotes} lotes etiquetados para calibrar; hay {len(des)}.")
+
+def _k_minimo(valores: pd.Series, media: float, sigma: pd.Series) -> float:
+    """El menor k entero o medio (2; 2.5; 3; ...) con el que ningún valor queda bajo `media − k·σ`."""
+    necesario = ((media - valores) / sigma).max()
+    return float(min(max(A.K_AVISO, np.ceil(necesario * 2) / 2), K_MAX))
+
+
+def calibrar(mon: pd.DataFrame, ref: dict) -> dict:
+    """Elige k con la simulación: el menor múltiplo (entero o medio) con el que ningún lote normal de 2025
+    cae bajo `media_CV − k·σ_total`, σ_total = √(σ_CV²/5 + se_lote²). La media y la σ siguen siendo las de la CV.
+
+    Devuelve lo que se guarda en referencia_desempeno.json: k para el AP y para la p@3 relativa, y la
+    tabla AP/piso de cada lote (con el k elegido y con k = 2)."""
+    ref_d = {**A.referencia_desempeno(), "k_ap": A.K_AVISO, "k_p3": A.K_AVISO}
+    des = desempeno(mon, ref).dropna(subset=["ap"]).loc[lambda d: d.index != C.LOTE_DERIVA]
+    if des.empty:
+        raise SystemExit("No hay lotes normales con target para calibrar.")
     techo = ref.get("techo_p3", D.TECHO_P3_EDA)
-    escala = np.sqrt(C.N_FOLDS / n_lotes)
-    p3 = des["p_at_3_rel"] * techo
-    return {"ap": [float(des["ap"].mean()), float(des["ap"].std(ddof=1) * escala)],
-            "p_at_3": [float(p3.mean()), float(p3.std(ddof=1) * escala)],
-            "origen": f"primeros {n_lotes} lotes etiquetados de {C.ANIO_TEST} ({', '.join(des.index)})"}
+    se_ap = des["ap_se"].fillna(0)
+    se_p3 = des["p_at_3_rel_se"].fillna(0)
+    media_p3, std_p3 = ref_d["p_at_3"][0] / techo, ref_d["p_at_3"][1] / techo
+    sig_ap = np.sqrt(ref_d["ap"][1] ** 2 / C.N_FOLDS + se_ap ** 2)
+    sig_p3 = np.sqrt(std_p3 ** 2 / C.N_FOLDS + se_p3 ** 2)
+    k_ap = _k_minimo(des["ap"], ref_d["ap"][0], sig_ap)
+    k_p3 = _k_minimo(des["p_at_3_rel"], media_p3, sig_p3)
+    tabla = [{"lote": lote, "ap": float(des.at[lote, "ap"]), "ap_se": float(se_ap[lote]),
+              "sigma_total": float(sig_ap[lote]), "k_necesario": float((ref_d["ap"][0] - des.at[lote, "ap"]) / sig_ap[lote]),
+              "piso_aviso": float(ref_d["ap"][0] - A.K_AVISO * sig_ap[lote]),
+              "piso_alerta": float(ref_d["ap"][0] - k_ap * sig_ap[lote]),
+              "p_at_3_rel": float(des.at[lote, "p_at_3_rel"]),
+              "k_necesario_p3": float((media_p3 - des.at[lote, "p_at_3_rel"]) / sig_p3[lote])} for lote in des.index]
+    fuera = mon.loc[(mon["metrica"] == "pct_fuera_de_rango") & (mon["lote_id"] != C.LOTE_DERIVA), "valor"]
+    maximo = float(fuera.max()) if len(fuera) else 0.0
+    umbral_fuera = float(max(A.UMBRAL_FUERA_RANGO, np.ceil(maximo * 200) / 200))   # al medio punto de arriba
+    return {"origen": "CV PSet 3", "ap": ref_d["ap"], "p_at_3": ref_d["p_at_3"], "k_ap": k_ap, "k_p3": k_p3,
+            "umbral_fuera_rango": umbral_fuera, "max_fuera_rango_normales": maximo,
+            "calibracion": {"regla": "menor k entero o medio con el que ningún lote normal de 2025 cae bajo "
+                                     "media_CV − k·σ_total, σ_total = √(σ_CV²/5 + se_lote²)",
+                            "lotes": list(des.index), "tabla": tabla}}
 
 
 # ---------------------------------------------------------------- todo junto
@@ -499,7 +586,8 @@ def generar(salida: Path, demo: bool = False, calibrar_desempeno: bool = False) 
             log.warning("Las alertas de PROD.ALERTAS se calcularon con la referencia anterior: vuelve a "
                         "correr monitoreo.yml para que usen la nueva.")
         else:
-            mon, al, _ = R.simular(lotes, pred, ref)
+            ev = S.leer(S.TABLA_EVALUACION)
+            mon, al, _ = R.simular(lotes, pred, ref, evaluacion=ev if len(ev) and not demo else None)
     figuras = salida / "figuras"
     figuras.mkdir(parents=True, exist_ok=True)
     mon.assign(fuente=fuente).to_csv(salida / "monitoreo.csv", index=False)

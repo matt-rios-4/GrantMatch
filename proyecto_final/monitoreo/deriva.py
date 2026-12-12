@@ -183,23 +183,42 @@ def _nivel(valor: float) -> str:
 
 
 def _numerica(info: dict, x: pd.Series):
-    v = pd.to_numeric(x, errors="coerce").dropna()
-    if len(v) == 0:
-        return np.nan, "sin_datos", np.nan, np.nan
+    """PSI, prueba, estadístico, p, y las proporciones de la referencia (con su bin de faltantes).
+
+    Los faltantes son un bin propio: si el coseno pasa de 77 % a 100 % de NaN (el texto llega vacío), eso
+    es deriva y debe alertar; con `dropna` la feature desaparecía justo cuando más importaba.
+    """
+    x = pd.to_numeric(x, errors="coerce")
+    v = x.dropna()
+    n = len(x)
+    f_ref = float(info.get("faltantes", 0.0))
+    f_lote = 1.0 - len(v) / n if n else np.nan
+    if n == 0:
+        return np.nan, "sin_datos", np.nan, np.nan, None
     if info["discreta"]:
         valores = np.asarray(info["valores"])  # (las discretas son binarias o conteos: pocas casillas)
         obs = np.array([(np.isclose(v, k)).sum() for k in valores], float)
         obs = np.append(obs, len(v) - obs.sum())       # valores no vistos, en un bin extra
-        p_ref = np.append(info["frecuencias"], 0.0)
-        esperado = np.clip(p_ref, EPS, None) / np.clip(p_ref, EPS, None).sum() * len(v)
-        est, p = stats.chisquare(obs, esperado)
-        return psi_proporciones(p_ref, obs / len(v)), "chi2", float(est), float(p)
-    cortes = np.asarray(info["cortes"])
-    p_lote = np.histogram(v.clip(cortes[0], cortes[-1]), bins=cortes)[0] / len(v)
-    q = np.asarray(info["cuantiles_ecdf"])
-    niveles = np.linspace(0, 1, len(q))
-    res = stats.kstest(v.to_numpy(), lambda t: np.interp(t, q, niveles, left=0.0, right=1.0))
-    return psi_proporciones(info["proporciones"], p_lote), "ks", float(res.statistic), float(res.pvalue)
+        p_ref = np.append(np.asarray(info["frecuencias"]) * (1 - f_ref), [0.0, f_ref])
+        obs = np.append(obs, n - len(v))               # faltantes
+    else:
+        cortes = np.asarray(info["cortes"])
+        obs = np.append(np.histogram(v.clip(cortes[0], cortes[-1]), bins=cortes)[0], n - len(v)).astype(float)
+        p_ref = np.append(np.asarray(info["proporciones"]) * (1 - f_ref), f_ref)
+    esperado = np.clip(p_ref, EPS, None) / np.clip(p_ref, EPS, None).sum() * n
+    est, p = stats.chisquare(obs, esperado)
+    prueba = "chi2"
+    if not info["discreta"] and len(v) > 1:
+        # KS sobre los valores presentes (más potencia que 10 bins); KS no ve los faltantes, así que si su
+        # proporción cambió también cuenta la prueba de proporciones (presentes vs faltantes)
+        q = np.asarray(info["cuantiles_ecdf"])
+        niveles = np.linspace(0, 1, len(q))
+        ks = stats.kstest(v.to_numpy(), lambda t: np.interp(t, q, niveles, left=0.0, right=1.0))
+        prueba, est, p = "ks", float(ks.statistic), float(ks.pvalue)
+        if abs(f_lote - f_ref) > 0.01:
+            esp = np.clip([f_ref, 1 - f_ref], EPS, None)
+            p = min(p, float(stats.chisquare([n - len(v), len(v)], esp / esp.sum() * n).pvalue))
+    return psi_proporciones(p_ref, obs / n), prueba, float(est), float(p), p_ref
 
 
 def _categorica(info: dict, x: pd.Series):
@@ -248,10 +267,8 @@ def pruebas(referencia: dict, lote: pd.DataFrame, grupos=None) -> pd.DataFrame:
         if unicas is not None and col in FEATURES_PUBLICACION:
             x = x[unicas]
         if col in referencia["numericas"]:
-            valor, prueba, est, p = _numerica(info, x)
-            n = int(pd.to_numeric(x, errors="coerce").notna().sum())
-            p_ref = info["frecuencias"] + [0.0] if info["discreta"] else info["proporciones"]
-            tipo = "numerica"
+            valor, prueba, est, p, p_ref = _numerica(info, x)
+            n, tipo = len(x), "numerica"
         else:
             valor, prueba, est, p, p_ref = _categorica(info, x)
             n, tipo = len(x), "categorica"

@@ -7,6 +7,7 @@ cuenta, y en CI no hace falta Snowflake.
 Archivos locales, con el mismo formato que `src/produccion.AlmacenLocal` del Rol 1 (un parquet por lote):
 - data/produccion/lotes/<lote_id>.parquet        ↔ PROD.LOTES
 - data/produccion/predicciones/<lote_id>.parquet ↔ PROD.PREDICCIONES
+- data/produccion/evaluacion/<lote_id>.parquet   ↔ PROD.EVALUACION (label y fecha_target_disponible)
 - docs/monitoreo.csv                             ↔ PROD.MONITOREO
 - docs/alertas.csv                               ↔ PROD.ALERTAS
 (También se leen `data/produccion/lotes.parquet` y `predicciones.parquet` de un solo archivo, si existen.)
@@ -20,7 +21,9 @@ import pandas as pd
 from src import contrato as C
 
 PRODUCCION = C.DATA / "produccion"
+TABLA_EVALUACION = f"{C.ESQUEMA_PROD}.EVALUACION"   # la escribe el Rol 1 (src/produccion.py) cuando llega el target
 ARCHIVO = {
+    TABLA_EVALUACION: PRODUCCION / "evaluacion.parquet",
     C.TABLA_LOTES: PRODUCCION / "lotes.parquet",
     C.TABLA_PREDICCIONES: PRODUCCION / "predicciones.parquet",
     C.TABLA_MONITOREO: C.DOCS / "monitoreo.csv",
@@ -30,6 +33,7 @@ ARCHIVO = {
 POR_LOTE = {
     C.TABLA_LOTES: PRODUCCION / "lotes",
     C.TABLA_PREDICCIONES: PRODUCCION / "predicciones",
+    TABLA_EVALUACION: PRODUCCION / "evaluacion",
 }
 
 
