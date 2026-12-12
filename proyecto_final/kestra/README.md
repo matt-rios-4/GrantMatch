@@ -9,6 +9,7 @@ Credenciales en los flows: `{{ envs.snowflake_user }}`, `{{ envs.snowflake_passw
 | `smoke_snowflake.yml` | Comprueba la conexión a Snowflake |
 | `ingesta.yml` | OpenAlex S3 → BRONZE (`COPY INTO`) → `dbt build` → OBT de Spark. Trigger diario, works incremental por watermark, retry exponencial, backfill por rango y `concurrency: 1` |
 | `produccion_lotes.yml` | Un lote: lo lee de `PROD.LOTES`, predice, guarda en `PROD.PREDICCIONES` y une los targets que ya llegaron (`PROD.EVALUACION`) |
+| `reentrenamiento.yml` | Reentrena con los hiperparámetros del champion, compara champion y challenger en un lote etiquetado, aplica la regla de promoción y espera aprobación humana (`Pause`) antes de mover el alias. Ver [docs/reentrenamiento.md](../docs/reentrenamiento.md) |
 | `produccion_simulacion.yml` | Los 13 lotes en orden (una ejecución de `produccion_lotes` por lote) y el cierre |
 
 Detalle de la ingesta en [docs/ingesta_kestra.md](../docs/ingesta_kestra.md).
