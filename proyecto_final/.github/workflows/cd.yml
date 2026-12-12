@@ -1,0 +1,46 @@
+name: GrantMatch CD
+# Publica la imagen de la API en GHCR cuando el CI termina en verde sobre main (un merge).
+# El código se despliega solo; el modelo no: la API carga models:/grantmatch-modelo@champion al arrancar
+# y el alias lo mueve una persona después de aprobar el reentrenamiento.
+on:
+  workflow_run:
+    workflows: ["GrantMatch CI"]
+    types: [completed]
+    branches: [main]
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  publicar:
+    if: github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push'
+    runs-on: ubuntu-latest
+    env:
+      SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha }}
+      - name: Verificar copias de CD
+        run: diff .github/workflows/cd.yml proyecto_final/.github/workflows/cd.yml
+      - name: Nombre de la imagen (GHCR exige minúsculas)
+        run: echo "IMAGEN=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/grantmatch-api" >> "$GITHUB_ENV"
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: proyecto_final
+          file: proyecto_final/api/Dockerfile
+          push: true
+          tags: |
+            ${{ env.IMAGEN }}:${{ env.SHA }}
+            ${{ env.IMAGEN }}:latest
+          labels: |
+            org.opencontainers.image.source=https://github.com/${{ github.repository }}
+            org.opencontainers.image.revision=${{ env.SHA }}
+      - name: Resumen
+        run: echo "Publicada ${IMAGEN}:${SHA}" >> "$GITHUB_STEP_SUMMARY"
