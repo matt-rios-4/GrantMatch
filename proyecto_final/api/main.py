@@ -2,18 +2,23 @@
 import logging
 import os
 import secrets
+import time
+import uuid
+from collections import Counter, deque
 from contextlib import asynccontextmanager
 from dataclasses import asdict
 from threading import Lock
 from typing import Annotated
 
+import numpy as np
 import pandas as pd
-from fastapi import Depends, FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
-from api.esquemas import EJEMPLO, Interruptor, Modelo, Prediccion, Solicitud
+from api import registro
+from api.esquemas import EJEMPLO, Interruptor, Metricas, Modelo, Prediccion, Solicitud
 from src import contrato as C
 from src import prediccion as servicio
 
@@ -43,6 +48,8 @@ def metadatos(info):
 
 def crear_app(uri=C.URI_MODELO):
     cambios = Lock()
+    resumen = Counter()
+    latencias = deque(maxlen=10_000)
     estado = Lock()
     actual = None
     disponible = False
@@ -66,6 +73,20 @@ def crear_app(uri=C.URI_MODELO):
 
     app = FastAPI(title="GrantMatch", version="1.0", lifespan=ciclo)
 
+    @app.middleware("http")
+    async def medir(request: Request, call_next):
+        inicio, ts, codigo = time.perf_counter(), registro.ahora(), 500
+        try:
+            respuesta = await call_next(request)
+            codigo = respuesta.status_code
+            return respuesta
+        finally:
+            ms = (time.perf_counter() - inicio) * 1000
+            ruta = getattr(request.scope.get("route"), "path", request.url.path)
+            resumen[codigo] += 1
+            latencias.append(ms)
+            registro.registrar_solicitud(ts, ruta, request.method, codigo, ms)
+
     @app.exception_handler(RequestValidationError)
     async def validacion(_, exc):
         # El detalle conserva la ubicación, incluso si el valor recibido es NaN o infinito.
@@ -86,9 +107,18 @@ def crear_app(uri=C.URI_MODELO):
                 raise HTTPException(503, "Modelo no disponible")
             return metadatos(actual[1])
 
+    @app.get("/metricas", response_model=Metricas)
+    def metricas():
+        """Resumen del proceso desde que arrancó (últimas 10 000 latencias); el histórico está en los JSONL."""
+        lat = list(latencias)
+        p50, p95 = np.percentile(lat, [50, 95]).round(3).tolist() if lat else (None, None)
+        return {"solicitudes": sum(resumen.values()), "por_codigo": {str(k): v for k, v in sorted(resumen.items())},
+                "latencia_ms": {"p50": p50, "p95": p95}}
+
     @app.post("/predecir", response_model=list[Prediccion])
     def predecir(solicitud: Solicitud):
         nonlocal disponible
+        inicio, ts = time.perf_counter(), registro.ahora()
         with estado:
             activo = actual
         if activo is None:
@@ -107,7 +137,24 @@ def crear_app(uri=C.URI_MODELO):
         with estado:
             if activo is actual:
                 disponible = True
-        return df[C.LLAVES].join(salida).to_dict("records")
+        latencia = (time.perf_counter() - inicio) * 1000 / len(df)
+        salida.insert(0, "id_prediccion", [str(uuid.uuid4()) for _ in range(len(df))])
+        salida.insert(1, "ts", ts.isoformat())
+        resultado = df[C.LLAVES].join(salida).to_dict("records")
+        try:
+            descartar = C.COLUMNAS_TEXTO
+            registro.registrar_predicciones(ts, [
+                {"id_prediccion": r["id_prediccion"], "ts": r["ts"], "lote_id": None,
+                 "work_key": r["work_key"], "award_key": r["award_key"],
+                 "entradas": {k: v for k, v in e.items() if k not in descartar},
+                 "probabilidad": r["probabilidad"], "decision": r["decision"],
+                 "modelo_version": r["modelo_version"], "modelo_run_id": r["modelo_run_id"],
+                 "respaldo": r["respaldo"], "latencia_ms": round(latencia, 3)}
+                for r, e in zip(resultado, (par.model_dump() for par in solicitud.pares), strict=True)
+            ])
+        except Exception:
+            log.error("No se pudo armar el registro de predicciones")
+        return resultado
 
     @app.post("/respaldo", response_model=Modelo, dependencies=[Depends(autorizar)])
     def respaldo(solicitud: Interruptor):
@@ -121,6 +168,20 @@ def crear_app(uri=C.URI_MODELO):
                 instalar(candidato)
             except Exception:
                 raise HTTPException(503, "No se pudo activar el modelo solicitado") from None
+            return metadatos(candidato[1])
+
+    @app.post("/recargar", response_model=Modelo, dependencies=[Depends(autorizar)])
+    def recargar():
+        """Vuelve a resolver el alias del registry e instala la versión nueva sin reconstruir la imagen."""
+        with cambios:
+            if os.getenv(C.VAR_RESPALDO) == "1":
+                raise HTTPException(409, "El entorno fuerza el respaldo en este proceso")
+            try:
+                candidato = servicio.cargar_principal(uri)
+                instalar(candidato)
+            except Exception:
+                log.error("Falló la recarga; se conserva el modelo actual")
+                raise HTTPException(503, "No se pudo recargar el modelo") from None
             return metadatos(candidato[1])
 
     generar_openapi = app.openapi

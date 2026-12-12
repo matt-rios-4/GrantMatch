@@ -21,3 +21,8 @@ torch==2.6.0
 lightgbm==4.5.0
 # Tech Lead: prompting con Claude (familia sota)
 anthropic==2.14.0
+# Rol 2 (PSet 4): carga del registro de la API a PROD.PREDICCIONES
+snowflake-connector-python[pandas]==3.12.3
+# Pareja compatible con snowflake-connector-python 3.12.3 (pyOpenSSL<25)
+pyopenssl==24.2.1
+cryptography==43.0.3

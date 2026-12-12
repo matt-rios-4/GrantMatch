@@ -16,8 +16,11 @@ COPY api/preparar_minilm.py ./api/
 RUN python -m api.preparar_minilm
 ENV HF_HUB_OFFLINE=1
 COPY tests/fixtures/modelo/MLmodel tests/fixtures/modelo/input_example.json ./tests/fixtures/modelo/
-COPY api/main.py api/esquemas.py ./api/
-RUN useradd --create-home --uid 10001 grantmatch
+COPY api/main.py api/esquemas.py api/registro.py ./api/
+RUN useradd --create-home --uid 10001 grantmatch \
+    && mkdir -p /app/data/api && chown -R grantmatch /app/data
+ENV GRANTMATCH_REGISTRO_DIR=/app/data/api
+VOLUME /app/data/api
 USER grantmatch
 EXPOSE 8000
 CMD ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]

@@ -66,7 +66,15 @@ La corrida importada lleva el tag `run_id_original`; el run_id que se reporta es
 3. **OBT:** `spark/run_obt.sh` (lo dispara la ingesta)
 4. **EDA y modelo:** `notebooks/01–05` (ver la sección de notebooks del PSet 3 en `../pset_3/README.md`)
 5. **Registro:** `models:/grantmatch-modelo@champion` (versión 1)
-6. **API:** *(pendiente, Rol 2)*
+6. **API:** `docker compose --profile app up -d api` (o `uvicorn api.main:app` con `MLFLOW_TRACKING_URI`). Detalle, registro de predicciones y recarga del modelo en [`api/README.md`](api/README.md).
+
+   ```bash
+   python3 -c 'import json; d=json.load(open("tests/fixtures/modelo/input_example.json"), parse_constant=lambda _: None); print(json.dumps({"pares": [dict(zip(d["columns"], d["data"][0]))]}))' > /tmp/par.json
+   curl -s -X POST localhost:8000/predecir -H 'content-type: application/json' --data @/tmp/par.json
+   # [{"id_prediccion":"f7f9db9e-...","ts":"2026-12-12T18:49:49+00:00","work_key":"W2608013916","award_key":"G4634043522",
+   #   "probabilidad":0.2869,"decision":"alertar","modelo_version":"1","modelo_run_id":"c8b890ff...","respaldo":false}]
+   curl -s localhost:8000/modelo; curl -s localhost:8000/metricas
+   ```
 7. **Simulación:** `kestra/produccion_lotes.yml` *(Rol 1)*
 8. **Monitoreo:** `kestra/monitoreo.yml` y tablero *(Rol 3)*
 9. **Reentrenamiento:** `kestra/reentrenamiento.yml` *(Tech Lead)*
