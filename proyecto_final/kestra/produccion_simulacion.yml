@@ -1,0 +1,45 @@
+# [ROL 1] Recorre los 13 lotes en orden (una ejecución de produccion_lotes por lote, así el monitoreo
+# corre después de cada uno) y al final entrega el target del último lote.
+id: produccion_simulacion
+namespace: grantmatch
+description: Simulación de producción completa, lote por lote
+
+labels:
+  pset: "4"
+  rol: datos
+
+concurrency:
+  limit: 1
+  behavior: QUEUE
+
+tasks:
+  - id: por_lote
+    type: io.kestra.plugin.core.flow.ForEach
+    concurrencyLimit: 1
+    values: ["2025-01", "2025-02", "2025-03", "2025-04", "2025-05", "2025-06", "2025-07", "2025-08", "2025-09", "2025-10", "2025-11", "2025-12", "2025-13D"]
+    tasks:
+      - id: lote
+        type: io.kestra.plugin.core.flow.Subflow
+        namespace: grantmatch
+        flowId: produccion_lotes
+        inputs:
+          lote_id: "{{ taskrun.value }}"
+        wait: true
+        transmitFailed: true
+
+  # El target de 2025-13D llega un mes después del último lote: se une aquí.
+  - id: cierre
+    type: io.kestra.plugin.scripts.shell.Commands
+    taskRunner:
+      type: io.kestra.plugin.scripts.runner.docker.Docker
+      pullPolicy: NEVER
+    containerImage: grantmatch-batch:local
+    env:
+      SNOWFLAKE_ACCOUNT: "{{ envs.snowflake_account }}"
+      SNOWFLAKE_USER: "{{ envs.snowflake_user }}"
+      SNOWFLAKE_PASSWORD: "{{ envs.snowflake_password }}"
+      SNOWFLAKE_ROLE: "{{ envs.snowflake_role }}"
+      SNOWFLAKE_WAREHOUSE: "{{ envs.snowflake_warehouse }}"
+      SNOWFLAKE_DATABASE: "{{ envs.snowflake_database }}"
+    commands:
+      - cd /app && python -m src.produccion unir --destino snowflake
