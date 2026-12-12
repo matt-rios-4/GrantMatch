@@ -241,6 +241,9 @@ services:
       MLFLOW_TRACKING_URI: http://mlflow:5000
       GRANTMATCH_RESPALDO: ${GRANTMATCH_RESPALDO:-0}
       GRANTMATCH_TOKEN_ADMIN: ${GRANTMATCH_TOKEN_ADMIN:-}
+      GRANTMATCH_REGISTRO_DIR: /app/data/api
+    volumes:
+      - ./data/api:/app/data/api  # registro JSONL de predicciones y solicitudes (se carga a PROD.PREDICCIONES)
 
   # ---------------------------------------------------------- Tablero (Rol 3)
   tablero:
