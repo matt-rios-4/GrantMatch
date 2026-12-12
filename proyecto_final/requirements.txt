@@ -20,7 +20,7 @@ torch==2.6.0
 # Rol 3 (boosting). En macOS requiere libomp: brew install libomp
 lightgbm==4.5.0
 # Rol 1 (PSet 4): tablas PROD desde Python (lotes y flujo batch)
-snowflake-connector-python[pandas]==3.12.3
+snowflake-connector-python==3.12.3
 # Tech Lead: prompting con Claude (familia sota)
 anthropic==2.14.0
 

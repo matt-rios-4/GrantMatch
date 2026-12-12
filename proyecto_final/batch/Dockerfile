@@ -14,3 +14,7 @@ RUN pip install --no-cache-dir torch==2.6.0 --index-url https://download.pytorch
 RUN python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('sentence-transformers/all-MiniLM-L6-v2')"
 
 COPY src ./src
+# src/prediccion.py:firma_entrada() lee la firma del modelo de tests/fixtures aunque el modelo venga
+# del registry; sin estos archivos `predecir` falla dentro de la imagen.
+COPY tests/fixtures/modelo/MLmodel tests/fixtures/modelo/input_example.json ./tests/fixtures/modelo/
+COPY tests/fixtures/champion.json ./tests/fixtures/champion.json
