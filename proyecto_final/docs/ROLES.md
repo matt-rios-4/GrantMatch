@@ -44,7 +44,7 @@ Las constantes viven en [`src/contrato.py`](../src/contrato.py).
 - `api/esquemas.py`: modelo Pydantic generado a partir de la firma registrada en MLflow (tipos, rangos y categorías); 422 con el campo que falló.
 
 **Monitoreo (Rol 3 produce, Rol 4 consume).**
-- Referencia: distribución de entrenamiento (`data/processed/pares_train.parquet`), guardada una sola vez como `monitoreo/referencia.parquet` (cuantiles y frecuencias, no los datos).
+- Referencia: distribución de entrenamiento (`data/processed/pares_train.parquet`), guardada una sola vez como `monitoreo/referencia.json` (cuantiles y frecuencias, no los datos; se regenera con `python -m monitoreo.deriva --construir`).
 - `deriva.py`: `psi(ref, lote, bins)`, `ks(...)`, `chi2(...)` por feature. Alerta por PSI; la prueba estadística es el respaldo.
 - Deriva conceptual: AP del lote frente a la media ± std de la CV del PSet 3 (0,4179 ± 0,0072; en `docs/seleccion.json`).
 - `alertas.py` escribe en `PROD.ALERTAS` y en el log de Kestra; el Rol 4 dispara `reentrenamiento.yml` leyendo esa tabla.

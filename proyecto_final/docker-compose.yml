@@ -6,7 +6,8 @@
 #   Spark     http://localhost:8090   (OBT)
 #   MLflow    http://localhost:5050   (tracking y registry)
 #   API       http://localhost:8000   (Rol 2)      perfil "app" hasta que exista api/
-#   Tablero   http://localhost:8501   (Rol 3)      perfil "app" hasta que exista monitoreo/tablero/
+#   Tablero   http://localhost:8501   (Rol 3)
+#   Monitoreo contenedor sin puerto que usa kestra/monitoreo.yml (docker exec grantmatch-monitoreo ...)
 # Snowflake es externo (SaaS): se configura en .env
 #
 # Dueños: Kestra/Spark/dbt = Rol 1 · api = Rol 2 · tablero = Rol 3 · MLflow e integración = Tech Lead
@@ -244,15 +245,34 @@ services:
 
   # ---------------------------------------------------------- Tablero (Rol 3)
   tablero:
-    profiles: ["app"]
     build:
       context: .
       dockerfile: monitoreo/tablero/Dockerfile
     container_name: grantmatch-tablero
     ports:
       - "127.0.0.1:8501:8501"
+    env_file:
+      - path: .env
+        required: false
     environment:
       <<: *snowflake-env
+
+  # Misma imagen que el tablero, servicio aparte: kestra/monitoreo.yml hace
+  # `docker exec grantmatch-monitoreo python -m monitoreo.correr ...`; si el tablero se cae, el monitoreo sigue.
+  monitoreo:
+    build:
+      context: .
+      dockerfile: monitoreo/tablero/Dockerfile
+    container_name: grantmatch-monitoreo
+    command: ["sleep", "infinity"]
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      <<: *snowflake-env
+    volumes:
+      - ./data:/app/data
+      - ./docs:/app/docs
 
 # Los nombres reales de los volúmenes se pueden fijar en .env para reutilizar los del PSet 2 y 3
 # (el registry con el champion vive en el MLflow del PSet 3: ver .env.example).
