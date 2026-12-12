@@ -1,0 +1,13 @@
+**
+!requirements.txt
+!api/
+!api/*.py
+!api/requirements.txt
+!src/
+!src/*.py
+!tests/
+!tests/fixtures/
+!tests/fixtures/modelo/
+!tests/fixtures/modelo/requirements.txt
+!tests/fixtures/modelo/MLmodel
+!tests/fixtures/modelo/input_example.json
