@@ -1,0 +1,44 @@
+name: GrantMatch CI
+on:
+  push:
+    paths: ["proyecto_final/**", ".github/workflows/ci.yml"]
+  pull_request:
+    paths: ["proyecto_final/**", ".github/workflows/ci.yml"]
+permissions:
+  contents: read
+
+jobs:
+  verificar:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: proyecto_final
+    env:
+      OMP_NUM_THREADS: "2"
+      OPENBLAS_NUM_THREADS: "2"
+      HF_HUB_CACHE: ${{ github.workspace }}/proyecto_final/.venv/hf-hub
+    steps:
+      - uses: actions/checkout@v4
+      - name: Verificar copias de CI
+        working-directory: .
+        run: diff -r .github/workflows/ci.yml proyecto_final/.github/workflows/ci.yml
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            proyecto_final/requirements.txt
+            proyecto_final/api/requirements.txt
+      - name: Instalar el entorno de prueba
+        run: |
+          python -m pip install torch==2.6.0 --index-url https://download.pytorch.org/whl/cpu
+          python -m pip install -r requirements.txt -r api/requirements.txt
+          python -m pip check
+      - name: Preparar MiniLM auténtico
+        run: python -m api.preparar_minilm
+      - name: Ejecutar todas las pruebas
+        env:
+          HF_HUB_OFFLINE: "1"
+        run: python -m pytest tests -v
+      - name: Construir la API
+        run: docker build -f api/Dockerfile -t grantmatch-api:ci .
