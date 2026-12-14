@@ -1,0 +1,613 @@
+% ============================================================
+%  PSet 4 - GrantMatch: documento técnico del proyecto final
+%  Fundamentos de Ciencia de Datos: End to End - USFQ
+%  Compilar con:  ./build.sh pset4   (tectonic; ver build.sh)
+%  Figuras: figuras_pset4/*; anexos: memos de PSets 1-3 (PDF en ../) incluidos página a página.
+%  BORRADOR: las cifras salen de la simulación local (mismo código, almacén local).
+%  Los puntos a confirmar con la corrida real en Kestra + Snowflake llevan "% TODO-REAL:".
+% ============================================================
+\documentclass[11pt,a4paper]{article}
+
+\usepackage{fontspec}
+\defaultfontfeatures{Ligatures=TeX}
+\usepackage[spanish,es-noquoting,es-nodecimaldot,es-noitemize,es-tabla]{babel}
+\usepackage{graphicx}
+\usepackage[margin=2.4cm]{geometry}
+\usepackage{fancyhdr}
+\usepackage{titlesec}
+\usepackage{parskip}
+\usepackage{amsmath}
+\usepackage{enumitem}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{caption}
+\usepackage{longtable}
+\usepackage{hyperref}
+\hypersetup{colorlinks=true,linkcolor=black,urlcolor=blue,citecolor=black}
+
+\setlength{\headheight}{15pt}
+\pagestyle{fancy}
+\fancyhf{}
+\rhead{\small Fundamentos de Ciencia de Datos --- Primer Semestre 2026-2027}
+\lhead{\small USFQ --- Documento técnico PSet 4}
+\rfoot{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+\titleformat{\section}{\large\bfseries}{\thesection.}{0.5em}{}
+\titleformat{\subsection}{\normalsize\bfseries}{\thesubsection.}{0.5em}{}
+\titlespacing*{\section}{0pt}{9pt}{3pt}
+\setlength{\parskip}{3pt}
+\captionsetup{font=small,skip=2pt}
+
+\setlength{\emergencystretch}{3em}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\newcommand{\cod}[1]{\texttt{#1}}
+\renewcommand{\_}{\textunderscore\hspace{0pt}}
+\newcommand{\pend}[1]{\textbf{\textcolor{red}{#1}}}
+\newcommand{\pendiente}[1]{\fcolorbox{red}{yellow!25}{\textbf{#1}}}
+\newcommand{\incluirpagina}[3]{\clearpage\thispagestyle{empty}\noindent\smash{\raisebox{-\height}{\includegraphics[page=#2,width=\paperwidth,height=\paperheight,keepaspectratio]{#1}}}\par\vspace*{-\topskip}%
+  \ifnum#2<#3 \incluirpagina{#1}{\numexpr#2+1\relax}{#3}\fi}
+\newcommand{\incluirpdf}[2]{\incluirpagina{#1}{1}{#2}}
+
+\begin{document}
+
+\hypersetup{pageanchor=false}
+\begin{titlepage}
+  \centering
+  \vspace*{0.4cm}
+  \includegraphics[width=0.42\textwidth]{logo_usfq.png}\\[0.7cm]
+  {\large\textbf{Universidad San Francisco de Quito}}\\[0.2cm]
+  {\normalsize Fundamentos de Ciencia de Datos: End to End}
+
+  \vspace{1.3cm}
+  \rule{\textwidth}{1pt}\\[0.4cm]
+  {\LARGE\textbf{Documento técnico --- PSet 4 (Proyecto final)}}\\[0.35cm]
+  {\Large\textbf{GrantMatch}}\\[0.2cm]
+  {\large Despliegue, monitoreo y reentrenamiento del modelo de recomendación de awards}\\[0.4cm]
+  \rule{\textwidth}{1pt}
+
+  \vspace{1.5cm}
+  \begin{tabular}{rl}
+    \textbf{Estudiantes:} & Gabriel Cázares\\[0.2cm]
+                          & Mateo Ríos\\[0.2cm]
+                          & Mateo Díaz\\[0.2cm]
+                          & Yahashua Paredes\\[0.4cm]
+    \textbf{Semestre:}    & Primer Semestre 2026-2027\\[0.4cm]
+    \textbf{Fecha:}       & 14 de diciembre de 2026\\[0.4cm]
+    \textbf{Video de la demo:} & \pendiente{[[VIDEO]]}\\
+  \end{tabular}
+  \vfill
+  {\small Quito, Ecuador}
+\end{titlepage}
+\hypersetup{pageanchor=true}
+
+\section*{Resumen}
+Dada una publicación, GrantMatch ordena los awards candidatos y alerta los que probablemente la financiaron.
+Este documento cierra el roadmap: el modelo campeón (HGB, versión 1) se sirve por alias desde un registro,
+se puntúa por lotes, se vigila y se reentrena con una persona en el circuito. En 13 lotes simulados el modelo
+costó \textbf{USD 210\,764 frente a USD 619\,700 de no hacer nada (--66\,\%)} y USD 608\,174 de la regla
+de negocio; el lote con deriva inducida disparó la alerta y el reentrenamiento, y el challenger fue rechazado
+por la regla de promoción. \textbf{Todas las cifras de simulación de este borrador salen del almacén local con el
+mismo código; las que deben confirmarse con la corrida real en Kestra y Snowflake están marcadas en el \LaTeX{}
+con \cod{TODO-REAL}.} Código: \href{https://github.com/matt-rios-4/GrantMatch/tree/main/proyecto_final}{\cod{github.com/matt-rios-4/GrantMatch}} (\cod{proyecto\_final/}).
+Video de la demo: \pendiente{[[VIDEO]]}. % TODO-REAL: enlace del video (máx. 7 min).
+
+%───────────────────────────────────────────────────────────────
+\section{Problema y formulación}
+
+La formulación evolucionó de \emph{Becas con Ruta} (PSet 1, etiquetas de orientadores por recolectar) a
+\emph{GrantMatch}: el historial de financiamiento de OpenAlex es la verdad de terreno (PSet 2), con la acción
+y el umbral reescritos con costos explícitos (PSet 3). Los cambios están en el Anexo~D.
+
+\begin{center}
+\renewcommand{\arraystretch}{1.05}\footnotesize
+\begin{tabularx}{\textwidth}{L{2.6cm}Y}
+\toprule
+\textbf{Elemento} & \textbf{Definición final}\\ \midrule
+Problema & Un investigador no sabe a qué awards pudo aplicar; rastrearlos a mano toma $\sim$1 h por award. Se alertan los awards probables de cada publicación.\\
+Unidad & Par (publicación, award) del catálogo.\\
+Target & 1 si OpenAlex registra al award como financiador de la publicación. Los negativos se generan 4 por positivo (mitad al azar, mitad difíciles: mismo país del funder o mismo topic); la tasa de positivos es 20\,\% \emph{por construcción}.\\
+Horizonte & Se puntúa al llegar la publicación; el target de un lote llega un lote ($\sim$1 mes) después.\\
+Métrica técnica & Average precision (AP; azar = 0,20) y precision@3 por publicación (p@3).\\
+Métrica de negocio & Costo del error en USD: falso positivo (aviso inútil) = 2, falso negativo (award no alertado) = 20; supuestos propios, no medidos.\\
+Línea base & Regla del PSet 1/3 (mismo topic > subfield > field > domain > país), que casi equivale a ``mismo país'', y ``no hacer nada''.\\
+Umbral & Alertar si $p \ge 0{,}0952$ (mínimo costo esperado en los OOF de la CV). El top-3 pasó de regla de decisión a presentación.\\
+Juicio humano & Revisión de publicaciones sin país de autor, muestra semanal de 50 avisos del top-3, lotes retenidos y aprobación de cada promoción de modelo. Se abandonó el $p \ge 0{,}70$ del PSet 1: con él solo se recupera el 8\,\% de los positivos (§\ref{sec:etica}).\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+%───────────────────────────────────────────────────────────────
+\section{Arquitectura end-to-end}
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=\textwidth]{arquitectura.pdf}
+  \caption{Arquitectura del proyecto. Flechas gruesas: datos; punteadas: consumo secundario; naranja: la única
+  vía por la que cambia el modelo en producción (aprobación humana).}
+  \label{fig:arq}
+\end{figure}
+
+\textbf{Flujo.} (1) Kestra (\cod{ingesta.yml}) carga OpenAlex a Bronze con \cod{COPY INTO}, lanza \cod{dbt build}
+(Silver, Gold) y el job de Spark que escribe la OBT. (2) Un snapshot de la OBT, con su sha256, alimenta el EDA y
+los experimentos en MLflow; el ganador queda registrado como \cod{grantmatch-modelo@champion}. (3) La imagen de
+la API (construida en CI y publicada en GHCR con el hash del commit) y el flujo batch
+\cod{produccion\_lotes.yml} cargan \emph{el mismo} \cod{src/prediccion.py} por alias, de modo que el umbral y la
+decisión existen en un solo lugar. Ambos escriben \cod{PROD.PREDICCIONES}. (4) \cod{monitoreo.yml} corre al
+terminar cada lote y escribe \cod{PROD.MONITOREO} y \cod{PROD.ALERTAS}; una alerta de desempeño dispara
+\cod{reentrenamiento.yml}, que entrena un challenger, lo compara y se detiene en una pausa humana.
+
+\textbf{Trazabilidad} (requisito 10.6): \cod{PREDICCIONES.modelo\_run\_id} $\rightarrow$ corrida de MLflow
+(parámetros \cod{datos\_tabla}, \cod{datos\_corte}, \cod{datos\_hash}) $\rightarrow$ snapshot de la OBT $\rightarrow$
+\cod{GOLD.FACT\_AWARD\_WORKS} y sus dimensiones. \textbf{Decisión de diseño:} la imagen no contiene el modelo;
+cambiar de versión es mover un alias y llamar a \cod{POST /recargar}.
+
+%───────────────────────────────────────────────────────────────
+\section{Datos}
+
+\textbf{Ingesta, retries y backfill.} \cod{COPY INTO} desde el bucket público de OpenAlex (sin pasar archivos por
+la máquina local); catálogos completos y works por partición \cod{updated\_date} con tope de archivos por día
+(una partición completa pesa 136,6 GB). Corre a diario; sin snapshot nuevo termina en 15 s. Las tareas de
+Snowflake reintentan con \emph{backoff} exponencial (30 s a 10 min, 5 intentos); re-ejecutar no duplica
+(\cod{COPY INTO} salta archivos cargados, \cod{ON\_ERROR=ABORT\_STATEMENT}, \cod{concurrency: 1}); el backfill usa
+\cod{backfill\_from/to} y el \emph{watermark} no retrocede.
+
+\textbf{Calidad} (32 métricas sobre 17,1 M de awards y 1,98 M de works). Regla: ninguna corrección borra un
+registro válido por un campo malo.
+
+\begin{center}
+\renewcommand{\arraystretch}{1.02}\footnotesize
+\begin{tabularx}{\textwidth}{L{4.0cm}L{4.6cm}Y}
+\toprule \textbf{Problema} & \textbf{Evidencia} & \textbf{Decisión}\\ \midrule
+Awards sin descripción / sin topic & 70,6\,\% / 93,0\,\% & Se conservan; \cod{has\_description=false} y miembro \cod{UNKNOWN} de \cod{dim\_topic}\\
+Awards sin monto & 62,8\,\% (depende del funder) & Nulo: no falta al azar\\
+Fin antes del inicio & 2,6\,\% de los que tienen ambas fechas & \cod{end\_date} nulo y bandera\\
+Works fechados el 1 de enero & 24,3\,\% (0,27\,\% esperado) & Se conservan; el análisis temporal usa el año\\
+Works sin abstract & 27,9\,\% & Se conservan; queda el título\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\begin{minipage}[t]{0.63\textwidth}\vspace{0pt}
+\textbf{Capas y star schema.} Bronze guarda el registro original en \cod{VARIANT} con su archivo de origen; Silver
+(dbt) tipa, limpia y deduplica (historial \emph{append}, estado actual por \emph{merge}); Gold es un star schema
+con dos hechos y siete dimensiones (109 tests de dbt). \textbf{Grano de \cod{fact\_award\_works}: un par
+award $\times$ publicación} (hecho sin métricas, la verdad de terreno); \textbf{de \cod{fact\_awards}: un award}
+(el monto vive aquí: en el otro grano se repetiría y sumarlo lo inflaría).
+
+\textbf{OBT.} \cod{OBT\_AWARD\_WORK} tiene el grano de \cod{fact\_award\_works}. Los autores, la única relación
+muchos a muchos, se agregan por work antes de unir (sin agregar habría 12,5 veces más filas). Validación de joins:
+el job aborta sin escribir si una dimensión no es única, si un join deja huérfanos o si el conteo difiere del hecho
+base (1\,882\,074 = 1\,882\,074).
+\end{minipage}\hfill
+\begin{minipage}[t]{0.35\textwidth}\vspace{0pt}
+\centering
+\includegraphics[width=\linewidth]{modelo_dimensional.png}
+\captionof{figure}{Modelo dimensional (Gold).}
+\end{minipage}
+
+\textbf{Batch y no streaming.} La fuente publica snapshots, la revisión es semanal y el volumen es bajo ($\sim$650
+publicaciones y 12\,000 pares al mes). Haría falta streaming con un feed de convocatorias continuo o decisiones con
+ventana de horas.
+
+\textbf{Del dato al modelo, y una discrepancia sin cerrar.} El entrenamiento usó un snapshot de la OBT exportado a
+CSV el 23-oct-2026 (261\,633 filas, sha256 \cod{ef2b4387…}; contiene los 28\,792 positivos de 2025 del test),
+\emph{no} las 1,88 M de filas de la OBT del PSet 2. % TODO-REAL: explicar con la cuenta nueva de Snowflake de qué corrida o filtro salió el snapshot de 261 633 filas y fijar la cifra definitiva.
+\pendiente{Pendiente:} explicar con la cuenta nueva de Snowflake de qué filtro salió el snapshot.
+
+%───────────────────────────────────────────────────────────────
+\section{Modelado}
+
+\textbf{Hallazgos del EDA que cambiaron el experimento} (detalle en el memo del PSet 3, Anexo~C).
+
+\begin{center}
+\renewcommand{\arraystretch}{1.02}\footnotesize
+\begin{tabularx}{\textwidth}{L{3.3cm}L{6.2cm}Y}
+\toprule \textbf{Hallazgo} & \textbf{Evidencia} & \textbf{Qué cambió}\\ \midrule
+El techo de p@3 es 0,69 & 36\,\% de las publicaciones tiene 1 award; solo 44\,\% tiene $\ge 3$ & Se reporta AP además de p@3, que satura\\
+Pocas publicaciones pesan mucho & Máximo 1\,609 awards; el 1\,\% concentra el 14,2\,\% de los positivos & \cod{GroupKFold} por publicación y tope de 500 pares\\
+La popularidad del award es un atajo & AUC invertido 0,69 como puntaje; \cod{funded\_outputs\_count} cuenta publicaciones futuras & Prohibidos como features: \cod{award\_key}, popularidad, historial\\
+El topic del award casi no existe & \cod{UNKNOWN} en 96,5\,\% de los awards únicos & La regla colapsa a ``país''; \cod{UNKNOWN} nunca es coincidencia\\
+El texto del award falta & Título en 23\,\%, descripción en 17\,\% de los pares & Coseno de embeddings con indicador de disponibilidad e imputación\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\textbf{Features y prueba de no fuga.} Una sola preparación (\cod{src/pipeline.py}): features fila a fila sin
+estadísticos aprendidos y un \cod{Pipeline} (imputación, one-hot, escalado) ajustado solo en el pliegue de
+entrenamiento. Todo insumo existe al llegar la publicación. Plan de prueba: (i) una celda verifica que ninguna
+columna prohibida está entre las features; (ii) si \cod{funded\_outputs\_count} y la popularidad se colaran darían AP
+0,345 y 0,370, por encima de la mejor feature legítima (0,282): por eso están fuera; (iii) ablación \emph{drop-one}
+(el coseno aporta +0,108 de AP; \cod{pais\_funder\_en\_autores}, +0,060, pero solo separa los negativos al azar); (iv) CV
+aleatoria frente a por grupo: AP 0,4213 frente a 0,4179, sin inflado medible.
+
+\textbf{Validación.} Corte temporal único: train/CV = publicaciones 2017--2024 (804\,250 pares); \textbf{test =
+2025} (143\,960 pares), abierto una sola vez. \cod{GroupKFold(5)} por publicación, sobre una submuestra del 20\,\%
+con los mismos pliegues en todos los notebooks.
+
+\begin{center}
+\renewcommand{\arraystretch}{1.02}\footnotesize
+\begin{tabularx}{\textwidth}{Y r r r}
+\toprule \textbf{Modelo (submuestra, defaults)} & \textbf{AP CV} & \textbf{p@3 CV} & \textbf{Brecha train--CV}\\ \midrule
+\cod{dummy\_prior} (línea base ingenua) & 0,2012 & 0,2014 & 0,000\\
+\cod{regla\_negocio} (línea base de negocio) & 0,2544 & 0,2615 & 0,000\\
+\cod{logistica} / \cod{random\_forest} / \cod{extra\_trees} & 0,3979 / 0,4025 / 0,3957 & 0,3600 / 0,3584 / 0,3547 & 0,002 / 0,123 / 0,133\\
+\cod{mlp\_tabular} / \cod{lightgbm} / \cod{hist\_gradient\_boosting} & 0,4110 / 0,4028 / 0,4031 & 0,3645 / 0,3642 / 0,3642 & 0,018 / 0,020 / 0,019\\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\textbf{Tuning.} Búsqueda aleatoria de 30 configuraciones para los 3 mejores candidatos (90 corridas hijas), mismos
+pliegues. Mejoraron HGB (+0,0148 de AP) y LightGBM (+0,0134), por encima de su desviación entre pliegues; el MLP
+(+0,0027) no. En p@3 ninguno mejoró.
+
+\textbf{Modelo ganador:} \cod{hist\_gradient\_boosting} tuneado, run \cod{c8b890ff52e74715\allowbreak bf1d1ef5ba95b89b},
+\textbf{versión 1} de \cod{grantmatch-modelo}, alias \cod{champion}. CV: AP 0,4179 $\pm$ 0,0072, p@3
+0,3640 $\pm$ 0,0031. Test 2025: AP 0,3939, p@3 0,3477. Frente a LightGBM (v2, \cod{challenger}) es un \textbf{empate
+técnico} ($\Delta$AP +0,0017 $<$ 0,0072); se eligió HGB porque no añade dependencias (\cod{lightgbm}, \cod{libomp}) a
+la imagen del servicio.
+
+%───────────────────────────────────────────────────────────────
+\section{Despliegue}
+
+\textbf{Patrón: batch.} Cada criterio apunta al mismo lado:
+
+\begin{center}
+\renewcommand{\arraystretch}{1.02}\footnotesize
+\begin{tabularx}{\textwidth}{L{2.3cm}Y L{1.4cm}}
+\toprule \textbf{Criterio} & \textbf{Caso de GrantMatch (número)} & \textbf{Favorece}\\ \midrule
+Latencia de la decisión & Revisión semanal; el aviso exige $\ge$ 14 días al cierre: tolera hasta 7 días & Batch\\
+Frecuencia de datos & Snapshots; cambian $\sim$1 vez al mes (el target tarda un lote) & Batch\\
+Volumen & 545--656 publicaciones y 9\,870--13\,110 pares por lote ($\sim$360 pares/día); un lote se puntúa en 0,2--0,7 s & Batch\\
+Costo de lo desactualizado & $\sim$0 dentro de 7 días: un par solo cambia si cambia la publicación o el award & Batch\\
+\bottomrule
+\end{tabularx}
+\end{center}
+Pasaría a online si la acción dependiera de la respuesta en segundos (un buscador donde el investigador escribe su
+publicación), si la fuente fuera un feed continuo con cierres en horas, o si el volumen subiera a millones de pares
+por día. Con batch se gana reproducibilidad (cada lote es una tabla con versión y \cod{run\_id}), monitoreo por
+lote y la posibilidad de retener un lote antes de enviar avisos; se pierde la respuesta inmediata a una consulta
+puntual, que cubre la API.
+
+\textbf{Servicio.} FastAPI con \cod{GET /salud}, \cod{GET /modelo}, \cod{POST /predecir}, \cod{GET /metricas} y los
+endpoints protegidos \cod{POST /respaldo} y \cod{POST /recargar}. Entrada validada con Pydantic (422 con el campo
+fallido); cada predicción se registra con id, \cod{ts}, entradas, salida, versión, \cod{run\_id} y latencia. Latencia
+medida en CPU: 49 ms (p95 50 ms) para un par y 68 ms para 100 pares. % TODO-REAL: remedir la latencia con la imagen de GHCR dentro de docker compose.
+
+{\footnotesize\setlength{\parskip}{0pt}
+\begin{minipage}[t]{0.48\textwidth}\vspace{0pt}
+\textbf{Solicitud} \cod{POST /predecir}\\
+\cod{[\{\textquotedbl{}work\_key\textquotedbl{}: \textquotedbl{}W2608013916\textquotedbl{}, \textquotedbl{}award\_key\textquotedbl{}: \textquotedbl{}G4634043522\textquotedbl{}, \textquotedbl{}work\_type\textquotedbl{}: \textquotedbl{}article\textquotedbl{}, \textquotedbl{}authors\_count\textquotedbl{}: 4, \textquotedbl{}award\_title\textquotedbl{}: \textquotedbl{}…\textquotedbl{}, \textquotedbl{}abstract\textquotedbl{}: \textquotedbl{}…\textquotedbl{}, …\}]}
+\end{minipage}\hfill
+\begin{minipage}[t]{0.50\textwidth}\vspace{0pt}
+\textbf{Respuesta}\\
+\cod{[\{\textquotedbl{}work\_key\textquotedbl{}: \textquotedbl{}W2608013916\textquotedbl{}, \textquotedbl{}award\_key\textquotedbl{}: \textquotedbl{}G4634043522\textquotedbl{}, \textquotedbl{}probabilidad\textquotedbl{}: 0.2869, \textquotedbl{}decision\textquotedbl{}: \textquotedbl{}alertar\textquotedbl{}, \textquotedbl{}modelo\_version\textquotedbl{}: \textquotedbl{}1\textquotedbl{}, \textquotedbl{}modelo\_run\_id\textquotedbl{}: \textquotedbl{}c8b890ff…\textquotedbl{}, \textquotedbl{}respaldo\textquotedbl{}: false\}]}
+\end{minipage}}
+
+\textbf{Pruebas (\cod{pytest}).} \emph{Contrato} (válida $\to$ 200; campo faltante, tipo incorrecto y categoría
+desconocida $\to$ 422); \emph{modelo} (el modelo exportado a \cod{tests/fixtures/} reproduce AP y p@3 de una muestra
+fija de 300 publicaciones con tolerancia $10^{-6}$: la inferencia es determinista y la tolerancia cubre diferencias de
+BLAS entre macOS y CI); \emph{comportamiento} (ej.\ el champion es invariante a citas y conteos históricos; la regla
+exige coincidencia temática); \emph{respaldo} (si el modelo no carga, responde la regla con \cod{respaldo=true});
+además reentrenamiento, lotes y monitoreo. \textbf{Qué queda fuera de CI:} el registro de MLflow, Snowflake y Kestra
+(no hay acceso desde GitHub), el modelo real contra el \cod{champion} vivo y la latencia con carga. Esas piezas se
+verifican en el ensayo local y en el video. \cod{ci.yml} corre en cada push y pull request (instala, prepara MiniLM,
+\cod{pytest}, construye la imagen); \cod{cd.yml} publica \cod{ghcr.io/matt-rios-4/grantmatch-api:<sha>} al terminar
+el CI en verde sobre \cod{main}.
+
+\begin{figure}[h]
+  \centering
+  \fbox{\parbox[c][3.0cm][c]{0.9\textwidth}{\centering\pendiente{[[CAPTURA\_CI]]}\\[3pt]\small Captura de GitHub Actions en verde
+  (\cod{GrantMatch CI} y \cod{GrantMatch CD}) con la imagen \cod{grantmatch-api:<sha>} publicada en GHCR.}}
+  % TODO-REAL: reemplazar por la captura de Actions en verde y de la página del paquete en GHCR (sha publicado).
+  \caption{Evidencia de CI/CD (pendiente de captura).}
+\end{figure}
+
+%───────────────────────────────────────────────────────────────
+\section{Versionado, reentrenamiento y despliegue continuo}
+
+\textbf{Regla de promoción} (\cod{src/reentrenar.py}). En el \emph{mismo} lote etiquetado, el challenger reemplaza
+al champion si (1) su p@3 supera al del champion por más de una desviación estándar de la CV ($>$ 0,0031) y (2) su AP
+no cae más de una desviación ($\ge -0{,}0072$). Usa la métrica de negocio y la variación entre pliegues; el costo
+(USD 2/20) se reporta con el umbral del champion, que no se reajusta con un lote.
+
+\textbf{Disparador y ventana.} Por desempeño: la alerta de AP o p@3 relativa (severidad Alta) llama a
+\cod{reentrenamiento.yml}; la deriva de datos sin caída de desempeño \emph{no} reentrena. Por calendario: trigger
+cada 3 meses de simulación, apagado por defecto. \textbf{Ventana}: todo el histórico (2017--2024) más los lotes 2025
+con target ya llegado, menos el lote etiquetado más reciente, reservado para comparar. Se descartó la ventana móvil:
+2025 aporta $\sim$8\,\% de los pares y descartaría el 92\,\% de los datos para reaccionar a un cambio que el monitoreo no vio.
+Mismos hiperparámetros del champion, sin tuning; la corrida lleva \cod{fase=reentrenamiento} y el motivo.
+
+\textbf{Rollback.} Mover el alias sin reconstruir la imagen: \cod{python -m src.reentrenar rollback} (o
+\cod{--a-version N}), \cod{POST /recargar} y \cod{GET /modelo} muestra versión y \cod{run\_id} restaurados; queda el tag
+\cod{ultimo\_rollback}. % TODO-REAL: capturar el rollback real con el registry del compose (versión antes/después).
+
+\textbf{Ciclo completo sobre el lote con deriva \cod{2025-13D}.} Alerta (AP 0,274 bajo el piso 0,370; PSI 1,38 en el
+coseno) $\to$ reentrenamiento disparado $\to$ challenger $\to$ comparación $\to$ decisión. Evaluados ambos en
+\cod{2025-12}, el lote etiquetado más reciente que ninguno vio:
+
+\begin{center}
+\renewcommand{\arraystretch}{1.02}\footnotesize
+\begin{tabularx}{\textwidth}{Y r r r}
+\toprule & \textbf{AP} & \textbf{p@3} & \textbf{Costo (USD)}\\ \midrule
+Champion (v1) & 0,3617 & 0,3405 & 16\,886\\
+Challenger (reentrenado) & 0,3648 & 0,3411 & 16\,160\\
+$\Delta$ (regla: $\Delta$p@3 $>$ 0,0031 y $\Delta$AP $\ge -0{,}0072$) & +0,0031 & +0,0006 & $-$726\\
+\bottomrule
+\end{tabularx}
+\end{center}
+% TODO-REAL: reemplazar la tabla por la comparación de la corrida real (corrida del challenger, métricas eval_* y comparacion.json).
+\textbf{Decisión: mantener; rechazado.} $\Delta$p@3 = +0,0006 no supera la desviación de la CV (0,0031): la mejora
+de costo es de 4,3\,\% sobre un solo lote y está dentro del ruido. La persona que aprueba confirma con
+\cod{decidir --rechazar}, que deja el champion intacto y el motivo en los tags de la corrida.
+Reentrenar no podía arreglar este lote: el texto del award está vacío y el topic heredado, un problema de la fuente.
+
+\textbf{Por qué el modelo no se promueve solo, y el código sí.} Una imagen construida y probada es determinista y
+reversible con otro tag, y el CI la valida. La calidad de un modelo depende de los datos de un lote, la regla mide un
+lote con ruido y un champion peor degrada decisiones de negocio sin que falle ninguna prueba unitaria. La regla solo
+\emph{recomienda}; el flujo se detiene en una tarea \cod{Pause} hasta que una persona decide.
+
+%───────────────────────────────────────────────────────────────
+\section{Simulación, monitoreo y alertas}
+
+\textbf{Lotes.} El test (publicaciones 2025, posteriores al corte) se parte por mes en 12 lotes (\cod{2025-01} a
+\cod{2025-12}), con todos los pares de cada publicación; febrero a diciembre tienen 545--656 publicaciones; enero
+tiene 1\,222 porque 582 están fechadas el 1 de enero (lo que OpenAlex pone cuando solo conoce el año). El lote
+\emph{t} se puntúa en \emph{t} y se evalúa en \emph{t}+1 (\cod{fecha\_target\_disponible}); \cod{produccion\_lotes.yml}
+es transaccional e idempotente por lote. \textbf{Límites:} son el test reordenado, no tráfico real; los negativos
+son los del PSet 3, así que la tasa de positivos es 20\,\% en todos los lotes y no se puede observar un cambio de
+tasa base.
+
+\textbf{Lote con deriva (\cod{2025-13D}).} Copia de \cod{2025-12} con dos alteraciones sobre columnas crudas
+(llaves y target no cambian): (1) \cod{award\_title} y \cod{award\_description} vacíos en el 100\,\% de las filas
+(coseno disponible: 20,6\,\% $\to$ 0\,\%); (2) el 30\,\% de los pares, al azar, hereda el topic de la publicación
+(\cod{mismo\_topic}=1: 1,9\,\% $\to$ 31,6\,\%).
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=\textwidth]{07_psi_por_lote.png}
+  \caption{PSI por feature y lote (referencia: 2024, el último año de train). Los 12 lotes normales no pasan de 0,075;
+  \cod{2025-13D} sí.}
+  \label{fig:psi}
+\end{figure}
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=\textwidth]{07_desempeno_por_lote.png}
+  \caption{AP y p@3 relativa por lote ($\pm$2 errores estándar) frente a la media de la CV, el piso del aviso (k=2) y el
+  piso de la alerta (k de la simulación); a la derecha, PSI de las probabilidades frente al primer lote.}
+  \label{fig:des}
+\end{figure}
+
+\textbf{Decisión sobre el PSI y su umbral.} Con miles de pares, KS y $\chi^2$ rechazan cualquier diferencia mínima y los
+pares de una publicación no son independientes; por eso la alerta la decide el PSI ($\ge \max(0{,}25;\ \text{PSI nulo
+p95})$) y KS/$\chi^2$ (Bonferroni, $p<0{,}01/k$) solo confirman. La referencia es 2024 y no 2017--2024: varias
+features tienen tendencia (con la referencia larga, un lote de 2024 daba PSI $\approx$2 en \cod{anios\_desde\_inicio\_award}).
+Deriva conceptual: AP del lote frente a \texttt{media\_CV $-k\sigma_{total}$}, con
+$\sigma_{total}=\sqrt{\sigma_{CV}^2/5+se_{lote}^2}$. \textbf{El $k$ sale de la simulación}: con $k=2$, 8 de los 12 lotes
+normales habrían pedido reentrenar, porque la $\sigma$ de la CV no captura la variación entre meses ni años; se
+tomó el menor $k$ con el que ningún lote normal cae: \textbf{k = 6 (AP) y k = 3 (p@3 relativa)}.
+
+\begin{center}
+\renewcommand{\arraystretch}{1.02}\scriptsize
+\begin{tabularx}{\textwidth}{L{2.4cm}L{3.6cm}L{1.3cm}L{1.2cm}L{2.6cm}Y}
+\toprule \textbf{Métrica} & \textbf{Umbral} & \textbf{Ventana} & \textbf{Severidad} & \textbf{Quién la recibe} & \textbf{Acción}\\ \midrule
+\cod{psi} por feature & $\max$(0,25; PSI nulo p95) & 1 lote & Alta & Equipo de datos & Revisar fuente e ingesta; cruzar con desempeño\\
+\cod{ap} & media\_CV $-6\sigma_{total}$ & 1 lote & Alta & Tech Lead & Disparar \cod{reentrenamiento.yml}\\
+\cod{p\_at\_3\_rel} & media\_CV $-3\sigma_{total}$ & 1 lote & Alta & Tech Lead & Reentrenar; si persiste, evaluar respaldo\\
+\cod{ap}, \cod{p\_at\_3\_rel} (aviso) & media\_CV $-2\sigma_{total}$ & 2 lotes & Media & Tech Lead & Vigilar el lote siguiente; no reentrena\\
+\cod{psi\_prediccion} & $>$ 0,25 vs.\ 1.er lote & 1 lote & Media & Tech Lead & Anticipar desempeño (señal del mismo día)\\
+\cod{feature\_no\_monitoreada} & $>$ 0 & 1 lote & Alta & Equipo de datos & Lote vigilado a ciegas en esa feature\\
+\cod{tasa\_error\_5xx} & $>$ 0,01 & 1 lote & Alta & Responsable de la API & Revisar carga del modelo y log\\
+\cod{tasa\_respaldo} & $>$ 0 & 1 lote & Alta & Tech Lead & Confirmar interruptor o falla de carga\\
+\cod{pct\_fuera\_de\_rango} & 7,5\,\% & 1 lote & Baja & Equipo de datos & Revisar unidades y fuente\\
+\bottomrule
+\end{tabularx}
+\end{center}
+{\footnotesize Completan la tabla (severidad Media/Baja, en \cod{docs/alertas.csv}): \cod{pct\_faltantes}, \cod{pct\_categorias\_no\_vistas}, \cod{latencia\_p95\_ms}.}
+
+\textbf{Resultado.} Lotes normales (12): PSI máximo 0,075 (\cod{work\_type}); alertas de deriva 0; alertas de
+desempeño que reentrenan 0. \textbf{Falsas alarmas documentadas}: 6 \emph{avisos} (Media) de desempeño en lotes sin
+alterar (\cod{ap} en 2025-03, 08, 09 y 12; \cod{p\_at\_3\_rel} en 2025-05 y 06): no reentrenan y la alerta no
+los dispara. Costo de la calibración: el piso queda bajo y la alerta llegaría más tarde ante una caída lenta;
+ajuste: recalibrar $k$ con más meses y, cuando haya datos reales, usar un umbral por lote con la $\sigma$ entre
+meses. \cod{2025-13D} disparó \cod{ap} (0,274), \cod{p\_at\_3\_rel} (0,422 frente a 0,485),
+\cod{psi[coseno\_embeddings]} (1,38), \cod{psi[embeddings\_disponibles]} (1,94), \cod{psi[coincidencia\_tema]}
+(0,99) y \cod{pct\_faltantes}; \cod{psi\_prediccion} fue 0,19 (no pasó 0,25: no adelantó la alerta).
+% TODO-REAL: reemplazar PSI, AP y p@3 de todos los lotes por los de PROD.MONITOREO/PROD.ALERTAS de la corrida real en Kestra + Snowflake; reconfirmar k (6 y 3) y las 6 falsas alarmas.
+
+\begin{center}
+\renewcommand{\arraystretch}{1.02}\footnotesize
+\begin{tabularx}{\textwidth}{L{2.0cm}L{2.7cm}L{3.6cm}Y}
+\toprule \textbf{Entradas} & \textbf{Desempeño} & \textbf{Diagnóstico} & \textbf{Acción en GrantMatch}\\ \midrule
+Cambian & Se mantiene & Deriva de datos sin impacto & Revisar fuente y documentar; no se reentrena\\
+Cambian & Cae & Deriva de datos con impacto & Reentrenar con histórico + lotes con target; si el challenger no gana, retener el lote y corregir la fuente\\
+Estables & Cae & Deriva conceptual & Reentrenar; si sigue bajo la línea base de negocio, pasar al respaldo\\
+\bottomrule
+\end{tabularx}
+\end{center}
+\textbf{Diagnóstico de \cod{2025-13D}: deriva de datos con impacto} (las entradas cambiaron y el AP cayó de 0,362 a 0,274).
+Es una deriva inducida que simula una falla de la fuente (texto vacío); el reentrenamiento no la corrige.
+El tablero (Streamlit, servicio \cod{tablero} del compose) muestra estas series lote por lote con alertas y
+reentrenamiento marcados.
+
+%───────────────────────────────────────────────────────────────
+\section{Ética y retirada}
+\label{sec:etica}
+
+\textbf{Subgrupos} (12 lotes con target; grupos por investigador, porque el error lo sufre su perfil). Se juzga con
+el \emph{recall}, porque el falso negativo es el error que nadie ve, solo en grupos con $\ge$100 publicaciones y
+$\ge$50 positivos, y si la brecha supera 2 errores estándar.
+
+\begin{center}
+\renewcommand{\arraystretch}{1.02}\footnotesize
+\begin{tabularx}{\textwidth}{L{3.2cm}Y r r r}
+\toprule \textbf{Subgrupo} & \textbf{Grupo} & \textbf{Recall} & \textbf{AP} & \textbf{Tasa alertar}\\ \midrule
+Región del investigador & Sur Global / Norte Global / \textbf{Desconocido} & 0,947 / 0,866 / \textbf{0,386} & 0,329 / 0,456 / 0,375 & 0,680 / 0,576 / 0,271\\
+Texto & Sin texto / Con texto & 0,892 / 0,846 & 0,285 / 0,765 & 0,702 / 0,290\\
+Dominio & Social Sciences / Life Sciences & 0,866 / 0,918 & 0,450 / 0,402 & 0,607 / 0,617\\
+\bottomrule
+\end{tabularx}
+\end{center}
+La brecha Sur/Norte (0,081) es significativa pero menor que 0,10; las diferencias por texto (0,045) y dominio (0,052)
+son aceptables para el negocio. \textbf{No es aceptable} el grupo de \emph{país desconocido} (311 publicaciones,
+recall 0,386: pierde casi dos de cada tres convocatorias sin que nadie lo vea): va a revisión humana y queda abierto
+investigar por qué \cod{author\_country\_codes} viene vacío.
+
+\textbf{Costo del error.} \emph{Falso positivo} (USD 2): lo asume el investigador, que pierde minutos descartando
+el aviso y, si se repite, deja de abrirlos; puede reclamar. \emph{Falso negativo} (USD 20): lo asumen el investigador
+y su institución, que no se enteran de una convocatoria a la que podían aplicar (y el financiador, que recibe menos
+postulaciones pertinentes); \textbf{nadie puede reclamar un aviso que no llegó}, por eso el umbral es bajo y el
+recall se vigila por grupo.
+
+\textbf{Criterios de retirada} (cada métrica ya está en \cod{PROD.MONITOREO}; umbrales calibrados con los 13 lotes):
+
+\begin{center}
+\renewcommand{\arraystretch}{1.02}\scriptsize
+\begin{tabularx}{\textwidth}{L{2.0cm}L{3.2cm}L{2.9cm}Y}
+\toprule \textbf{Condición} & \textbf{Métrica y umbral} & \textbf{Ventana} & \textbf{Respuesta}\\ \midrule
+Negocio & costo modelo / costo de no hacer nada $\ge$ 0,60 (ajuste); $\ge$ 0,98 (retiro) & 1 lote; retiro: 2 seguidos \emph{aun tras reentrenar} & Ajuste: reentrenar y revisar FN/FP. Retiro: respaldo\\
+Desempeño & AP o p@3 rel.\ bajo el piso (k=6 / 3) & 1 lote reentrena; 2 con el challenger ya evaluado retiran & Reentrenar; si persiste, respaldo y pausa de avisos\\
+Subgrupos & brecha de recall Norte/Sur $>$ 0,10 o recall de un grupo ($\ge$100 pub.) $<$ 0,50 & Ventana de 6 lotes & Umbral propio o revisión humana; 2 ventanas sin corregir: avisar al patrocinador\\
+Sistema & \cod{tasa\_error\_5xx} $>$ 0,01 o \cod{tasa\_respaldo} $>$ 0 sin interruptor & 1 lote & El lote no se publica; reintento; 2 lotes: respaldo\\
+Datos con impacto & PSI $>$ 0,25 en coseno o coincidencia de tema, AP bajo el piso \emph{y} challenger rechazado & Los tres a la vez & Retener el lote y corregir la fuente (no usar el respaldo)\\
+Carga humana & $>$ 15 alertas por publicación o tasa de alertar $>$ 0,75 & 2 lotes & Revisar el umbral y mostrar solo el top-3\\
+\bottomrule
+\end{tabularx}
+\end{center}
+La condición de subgrupos (recall $<$ 0,50) \textbf{ya se incumple hoy} para ``país desconocido''. El respaldo no mejora el
+costo: es el modo seguro (la regla alerta $\sim$0,5 pares por publicación, recall 0,04).
+
+\textbf{Interruptor de respaldo.} \cod{GRANTMATCH\_RESPALDO=1} fuerza la regla de negocio en el proceso (API o batch);
+\cod{POST /respaldo} con token de administración la activa sin reiniciar (401 sin token, 503 si no hay token
+configurado). Demostración real (\cod{docs/evidencia\_respaldo.md}): el mismo par alertado por el modelo
+con $p=0{,}287$ pasa a \cod{no\_alertar} con la regla, \cod{/salud} marca \cod{respaldo: true}, y al desactivarlo vuelve a 0,287
+con la versión 1. % TODO-REAL: repetir la demostración con la imagen de GHCR dentro del compose (video).
+
+\textbf{Supervisión humana: cambió.} El modelo alerta $\sim$11,6 pares por publicación (unos 7\,000 avisos al mes) y las probabilidades se concentran entre 0,2 y 0,4: ``revisar todo
+caso dudoso'' y $p\ge0{,}70$ (8\,\% de recall) dejaron de ser viables. Ahora: revisión completa de las
+publicaciones sin país ($\sim$26 por lote), una muestra semanal de 50 avisos del top-3 etiquetada con la rúbrica
+del PSet 1 (precisión observada sin esperar al lote siguiente), los lotes retenidos y cada promoción de modelo. El
+top-3 se destaca pero la lista sobre el umbral se conserva. Es un diseño: no hubo orientador ni piloto reales.
+
+%───────────────────────────────────────────────────────────────
+\section{Resultado de negocio}
+
+Costo del error por lote con el umbral de 0,0952 (FP = USD 2, FN = USD 20). \cod{2025-13D} es un lote
+\emph{alterado}: la reentrenada marca el límite de la simulación.
+
+\begin{table}[h]
+\centering\footnotesize\renewcommand{\arraystretch}{1.0}
+\caption{Costo del error (USD) por lote y política. $^{*}$Lote con deriva: alerta $\to$ reentrenamiento (rechazado).}
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{l r r r r r r}
+\toprule \textbf{Lote} & \textbf{Modelo} & \textbf{Regla} & \textbf{Nada} & \textbf{Top-3} & \textbf{Modelo/Nada} & \textbf{p@3 modelo}\\ \midrule
+2025-01 & 31\,776 & 91\,600 & 92\,280 & 71\,144 & 0,34 & 0,353\\
+2025-02 & 12\,992 & 39\,750 & 39\,920 & 30\,036 & 0,33 & 0,348\\
+2025-03 & 16\,414 & 46\,864 & 47\,080 & 36\,996 & 0,35 & 0,341\\
+2025-04 & 12\,720 & 40\,702 & 40\,940 & 31\,092 & 0,31 & 0,350\\
+2025-05 & 18\,626 & 52\,240 & 52\,440 & 41\,952 & 0,36 & 0,340\\
+2025-06 & 15\,512 & 47\,842 & 48\,580 & 37\,820 & 0,32 & 0,339\\
+2025-07 & 12\,292 & 39\,688 & 39\,880 & 29\,838 & 0,31 & 0,342\\
+2025-08 & 16\,724 & 49\,076 & 49\,100 & 39\,050 & 0,34 & 0,349\\
+2025-09 & 12\,248 & 40\,202 & 40\,380 & 30\,220 & 0,30 & 0,347\\
+2025-10 & 12\,992 & 41\,560 & 41\,900 & 30\,896 & 0,31 & 0,365\\
+2025-11 & 13\,172 & 39\,174 & 39\,480 & 30\,232 & 0,33 & 0,348\\
+2025-12 & 16\,886 & 43\,820 & 43\,860 & 34\,716 & 0,39 & 0,341\\
+\textbf{2025-13D}$^{*}$ & 18\,410 & 35\,656 & 43\,860 & 36\,828 & 0,42 & 0,283\\
+\midrule \textbf{Total 13 lotes} & \textbf{210\,764} & 608\,174 & 619\,700 & 480\,820 & 0,34 & ---\\
+\bottomrule
+\end{tabular}
+\end{table}
+% TODO-REAL: regenerar la tabla y el gráfico con docs/resultado_negocio.csv de la corrida real (PROD.PREDICCIONES/EVALUACION).
+
+\begin{figure}[h]
+  \centering
+  \includegraphics[width=\textwidth]{neg_costo_lote.png}
+  \caption{Izquierda: costo por lote y política; la línea vertical marca la alerta y el reentrenamiento (rechazado, el
+  champion sigue). Derecha: cociente modelo/no hacer nada; la línea roja es el umbral de ajuste de los criterios de retirada.}
+  \label{fig:neg}
+\end{figure}
+
+\textbf{Efecto del reentrenamiento.} Ninguno sobre el despliegue: el challenger se rechazó, el champion siguió en
+producción y su costo en \cod{2025-13D} fue USD 18\,410 (cociente 0,42: el ahorro cayó de $\sim$66--70\,\% a 58\,\%,
+pero siguió habiendo ahorro). Contrafactual en el lote reservado: el challenger habría costado USD 16\,160 frente a
+16\,886 (--4,3\,\%), dentro del ruido.
+
+\textbf{¿Valió la pena actuar según la predicción? Sí, con salvedades que importan.} Frente a no hacer nada el modelo
+ahorra USD 408\,936 en 13 lotes (66\,\%), y frente a la regla USD 397\,410: la regla casi no alerta (0,5 pares por
+publicación, recall 0,04) y cuesta $\approx$ no hacer nada (98,1\,\%), así que superarla es un listón bajo. El top-3 puro
+(USD 480\,820) también le gana a la regla, pero cuesta 2,3 veces más que el umbral. Las salvedades: (i) los costos
+(USD 2/20) son supuestos, no medidos, y el resultado es sensible al cociente FN:FP (por debajo de $\sim$3:1 conviene
+casi no alertar); (ii) los negativos son artificiales (20\,\% de positivos), así que los costos absolutos no se
+extrapolan a producción; (iii) \cod{2025-13D} es una copia alterada de \cod{2025-12} y cuenta doble en el total; (iv)
+el modelo alerta 11,6 pares por publicación: el ahorro en USD tiene un costo de atención humana que el USD 2 por falsa
+alerta solo aproxima. Por eso la recomendación es \emph{ajustar y escalar con un piloto}, no escalar a ciegas.
+
+%───────────────────────────────────────────────────────────────
+\section{Limitaciones y siguientes pasos}
+
+\textbf{Limitaciones.}
+\begin{itemize}[leftmargin=*,itemsep=1pt,topsep=1pt]
+  \item \textbf{Negativos artificiales}: 4 por positivo (20\,\% de positivos por construcción); precisión, recall y costos absolutos no son tasas de producción, y no puede observarse deriva de la tasa base.
+  \item \textbf{Costos supuestos} (USD 2 y 20), sin medición con usuarios; el umbral depende del cociente.
+  \item \textbf{La regla base casi no alerta} (recall 0,04): ganarle es fácil; no hay una comparación con un proceso humano real.
+  \item \textbf{Umbral de deriva calibrado sobre la misma simulación} (k = 6 y 3, PSI nulo, 7,5\,\% de fuera de rango): con 12 meses y un solo evento inducido, el 100\,\% de detección del lote alterado no es una estimación de la sensibilidad real.
+  \item \textbf{Datos de entrenamiento}: snapshot de 261\,633 filas frente a 1,88 M de la OBT; la brecha está sin explicar (§3). Hiperparámetros tuneados en una submuestra del 20\,\%.
+  \item \textbf{Simulación}: lotes = test reordenado; \cod{2025-13D} es sintético; el ensayo extremo a extremo en Kestra + Snowflake no estaba confirmado al cierre de este borrador. % TODO-REAL: confirmar el ensayo real y quitar esta frase.
+  \item \textbf{Un grupo con recall 0,386} (país desconocido) sin causa investigada; champion y challenger son indistinguibles en calidad (la elección fue por despliegue).
+\end{itemize}
+\textbf{Qué haríamos primero.} (1) Medir el costo real del error con el patrocinador y reevaluar umbral y regla de retirada
+con ese cociente. (2) Cerrar la discrepancia del snapshot reentrenando sobre la OBT completa con el mismo código.
+(3) Investigar el país desconocido y corregirlo en la fuente. (4) Piloto con un orientador real: validar la muestra
+semanal de 50 avisos y medir la carga. (5) Evaluar un reordenamiento híbrido con LLM sobre los candidatos del modelo
+(en 300 publicaciones, el LLM zero-shot tuvo AP 0,486 frente a 0,421 de LightGBM). (6) Recalibrar $k$ con meses reales.
+
+\label{finbody}
+\clearpage
+\appendix
+\section*{Anexos}
+\addcontentsline{toc}{section}{Anexos}
+\begin{itemize}[leftmargin=*]
+  \item Anexo A: memo del PSet 1 (Becas con Ruta, 5 páginas).
+  \item Anexo B: memo del PSet 2 (pipeline ELT, 9 páginas).
+  \item Anexo C: memo del PSet 3 (experimentación y modelo, 12 páginas).
+  \item Anexo D: \cod{docs/cambios.md}, registro de cambios respecto a los PSets 1 a 3 (al final).
+\end{itemize}
+
+\newgeometry{margin=0pt,top=0pt,bottom=0pt}
+\incluirpdf{PSet1_memo_Cazares_Rios_Diaz_Paredes.pdf}{5}
+\incluirpdf{PSet2_memo_Cazares_Rios_Diaz_Paredes.pdf}{9}
+\incluirpdf{PSet3_memo_Cazares_Rios_Diaz_Paredes.pdf}{12}
+\clearpage
+\restoregeometry
+\pagestyle{fancy}
+\section*{Anexo D: registro de cambios (\cod{docs/cambios.md})}
+\footnotesize\sloppy
+% TODO-REAL: copiar la retroalimentación real de D2L de los PSets 1-3 en docs/cambios.md y en esta tabla.
+\textbf{Observaciones de la calificación.}
+
+\begin{tabularx}{\textwidth}{l Y Y Y}
+\toprule \textbf{PSet} & \textbf{Observación} & \textbf{Qué cambiamos} & \textbf{Archivo}\\ \midrule
+1 & \pend{pendiente: copiar la retroalimentación de D2L} & & \\
+2 & \pend{pendiente} & & \\
+3 & \pend{pendiente} & & \\
+\bottomrule
+\end{tabularx}
+
+\medskip\textbf{Decisiones actualizadas.}
+
+\begin{tabularx}{\textwidth}{L{1.9cm}Y Y Y L{2.1cm}}
+\toprule \textbf{Decisión} & \textbf{Antes} & \textbf{Ahora} & \textbf{Por qué} & \textbf{Dónde}\\ \midrule
+Fuente de datos & Snowflake (cuenta de prueba del PSet 2) & \pend{pendiente: cuenta nueva} & La cuenta de prueba venció & \cod{README.md}, \cod{.env.example}\\\addlinespace[4pt]
+Base del modelo & OBT del memo del PSet 2 (1\,882\,074 pares, 4-oct) & Snapshot \cod{obt\_award\_work\_full.csv} (261\,633 pares, sha256 \cod{ef2b4387…}, 23-oct) & Es con lo que se entrenó y evaluó el champion; los 28\,792 positivos de 2025 son los del test. La diferencia de tamaño está pendiente de explicar & \cod{docs/decision\_modelo.md}, memo\\\addlinespace[4pt]
+Estructura del repo & \cod{pset\_2/}, \cod{pset\_3/} separados & Un solo proyecto en \cod{proyecto\_final/} & Lo pide el PSet 4 & Todo el repo\\\addlinespace[4pt]
+Umbral y juicio humano & PSet 1: top-3 por persona y semana y $p\ge0{,}70$; el orientador revisa todo caso dudoso & Umbral de costo 0,0952 ($\sim$11,6 alertas por publicación, recall 0,88); el top-3 es la presentación; el humano revisa publicaciones sin país, una muestra semanal de 50 avisos y los lotes retenidos; aprueba cada promoción & Con $p\ge0{,}70$ solo se recupera el 8\,\% de los positivos y $\sim$7\,000 avisos al mes no se revisan & \cod{docs/criterio\_retirada.md} §8.5\\\addlinespace[4pt]
+Patrón de despliegue & PSet 1: revisión semanal, sin patrón definido & Batch (lote mensual de snapshot, revisión semanal); la API queda para consultas puntuales & Tolera 7 días y los datos cambian $\sim$1 vez al mes & \cod{docs/despliegue.md}\\\addlinespace[4pt]
+Línea base de negocio & Regla evaluada por ranking (p@3) & Además, la regla como \emph{decisión} y no hacer nada, con FP = USD 2 y FN = USD 20 & El enunciado pide la métrica de negocio por lote; la regla apenas alerta ($\sim$0,5 por publicación) & \cod{src/negocio.py}, \cod{notebooks/08\_resultado\_negocio.ipynb}\\
+\bottomrule
+\end{tabularx}
+
+\end{document}

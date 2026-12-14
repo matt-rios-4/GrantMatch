@@ -1,0 +1,69 @@
+// Arquitectura end-to-end de GrantMatch (PSet 4). Render: ver build.sh pset4 (Graphviz en Docker).
+digraph arquitectura {
+  graph [rankdir=TB, newrank=true, nodesep=0.15, ranksep=0.5, fontname="Liberation Sans",
+         fontsize=13, fontcolor="#44546A", bgcolor="white", pad=0.15, compound=true];
+  node  [shape=box, style="rounded,filled", fillcolor="white", color="#1F4E79", penwidth=1.1,
+         fontname="Liberation Sans", fontsize=15, fontcolor="#1A1A1A", margin="0.10,0.05"];
+  edge  [color="#1F4E79", fontname="Liberation Sans", fontsize=13, fontcolor="#1A1A1A", arrowsize=0.7];
+
+  OA [label=<<B>OpenAlex</B><BR/>snapshot S3 público>, fillcolor="#F2F2F2", color="#8A9BB0"];
+
+  subgraph cluster_datos {
+    label=<<B>① Datos</B> · Snowflake · Kestra <I>ingesta.yml</I>>; labeljust=l;
+    style="rounded,filled"; fillcolor="#F7F9FB"; color="#8A9BB0";
+    node [shape=cylinder, fillcolor="#E8EEF4", margin="0.10,0.08"];
+    B [label=<<B>BRONZE</B><BR/><FONT POINT-SIZE="12.5">VARIANT crudo</FONT>>];
+    S [label=<<B>SILVER</B><BR/><FONT POINT-SIZE="12.5">dbt · tipado, dedup</FONT>>];
+    G [label=<<B>GOLD</B><BR/><FONT POINT-SIZE="12.5">dbt · star schema</FONT>>];
+    O [label=<<B>OBT</B><BR/><FONT POINT-SIZE="12.5">Spark · 1,88 M pares</FONT>>];
+    B -> S -> G -> O [penwidth=2.0, constraint=true];
+  }
+
+  subgraph cluster_modelo {
+    label=<<B>② Modelo</B> · MLflow>; labeljust=l;
+    style="rounded,filled"; fillcolor="#F7F9FB"; color="#8A9BB0";
+    EDA [label=<<B>EDA + experimentos</B><BR/><FONT POINT-SIZE="12.5">109 corridas · GroupKFold</FONT>>];
+    REG [label=<<B>Registry</B><BR/>grantmatch-modelo<BR/><FONT POINT-SIZE="12.5">@champion v1 · @challenger</FONT>>, shape=box3d, fillcolor="#FFF2CC", color="#BF9000"];
+    REG -> EDA [dir=back];
+  }
+
+  subgraph cluster_serv {
+    label=<<B>③ Servicio</B>>; labeljust=l;
+    style="rounded,filled"; fillcolor="#F7F9FB"; color="#8A9BB0";
+    API [label=<<B>API FastAPI</B><BR/><FONT POINT-SIZE="12.5">consulta puntual · /respaldo</FONT>>];
+    BAT [label=<<B>produccion_lotes.yml</B><BR/><FONT POINT-SIZE="12.5">13 lotes (patrón batch)</FONT>>];
+    PRED [label=<<B>PROD.PREDICCIONES</B><BR/><FONT POINT-SIZE="12.5">versión · run_id · latencia</FONT>>, shape=cylinder, fillcolor="#E8EEF4"];
+    API -> PRED [style=dashed, constraint=false];
+  }
+
+  subgraph cluster_ci {
+    label=<<B>CI/CD</B> · GitHub Actions>; labeljust=l;
+    style="rounded,filled"; fillcolor="#F7F9FB"; color="#8A9BB0";
+    CI [label=<<B>ci.yml</B><BR/><FONT POINT-SIZE="12.5">pytest + build</FONT>>];
+    GH [label=<<B>GHCR</B><BR/><FONT POINT-SIZE="12.5">imagen :&lt;sha&gt; (cd.yml)</FONT>>];
+    GH -> CI [dir=back];
+  }
+
+  subgraph cluster_mon {
+    label=<<B>④ Monitoreo y reentrenamiento</B> · Kestra>; labeljust=l;
+    style="rounded,filled"; fillcolor="#F7F9FB"; color="#8A9BB0";
+    MON [label=<<B>monitoreo.yml</B><BR/><FONT POINT-SIZE="12.5">PSI · KS/χ² · AP vs CV</FONT>>];
+    TAB [label=<<B>MONITOREO · ALERTAS</B><BR/><FONT POINT-SIZE="12.5">+ tablero</FONT>>, shape=cylinder, fillcolor="#E8EEF4"];
+    RET [label=<<B>reentrenamiento.yml</B><BR/><FONT POINT-SIZE="12.5">challenger · misma ventana</FONT>>];
+    HUM [label=<<B>Pausa humana</B><BR/><FONT POINT-SIZE="12.5">regla de promoción</FONT>>, fillcolor="#FCE4D6", color="#C55A11"];
+    MON -> TAB; TAB -> RET [label=<alerta de<BR/>desempeño>]; RET -> HUM;
+  }
+
+  { rank=same; OA; B; S; G; O; }
+  { rank=same; GH; CI; REG; EDA; }
+  { rank=same; API; BAT; PRED; }
+  { rank=same; MON; TAB; RET; HUM; }
+  OA -> B [penwidth=2.0, constraint=true];
+  O -> EDA [penwidth=2.0, label=<snapshot + hash>, weight=10];
+  REG -> API [label=<models:/…@champion>];
+  REG -> BAT;
+  GH -> API [style=dashed, label=<imagen>];
+  CI -> REG [style=invis]; PRED -> API -> BAT [style=invis]; BAT -> PRED [constraint=false];
+  PRED -> MON;
+  HUM -> REG [label=<aprobar:<BR/>mueve alias>, color="#C55A11", fontcolor="#C55A11", constraint=false];
+}
