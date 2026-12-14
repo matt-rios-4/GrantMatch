@@ -310,6 +310,56 @@ def _pct(x) -> str:
     return "n/d" if x is None or not np.isfinite(x) else f"{100 * x:.1f} %"
 
 
+def conclusion_subgrupos(sub: pd.DataFrame) -> str:
+    """La lectura de §8.1 escrita desde los datos: en qué dirección va cada brecha, qué se paga a cambio
+    (falsas alarmas) y si a los investigadores sin país registrado les va peor.
+
+    El grupo `Desconocido` no se juzga como población (es un dato que falta), pero el error cae sobre
+    personas: si su recall queda muy por debajo de los demás, se dice."""
+    if not len(sub):
+        return "Sin datos de subgrupos."
+    nombres = {"region_investigador": "Región del investigador", "con_texto": "Con o sin texto",
+               "dominio": "Dominio"}
+    lineas = []
+    for g, d in sub.groupby("subgrupo", sort=False):
+        f0 = d.iloc[0]
+        juzgables = d[d["suficiente"] & (d["grupo"] != "Desconocido")]
+        if len(juzgables) < 2 or not np.isfinite(f0["brecha_recall"]):
+            lineas.append(f"- **{nombres.get(g, g)}:** sin grupos suficientes para juzgar una brecha.")
+            continue
+        bajo, alto = juzgables.loc[juzgables["recall"].idxmin()], juzgables.loc[juzgables["recall"].idxmax()]
+        if not f0["brecha_significativa"]:
+            lineas.append(f"- **{nombres.get(g, g)}:** la diferencia de recall ({_n(f0['brecha_recall'])}) está "
+                          "dentro del ruido.")
+            continue
+        texto = (f"- **{nombres.get(g, g)}:** el recall más bajo es el de **{bajo['grupo']}** "
+                 f"({_pct(bajo['recall'])}) frente a {alto['grupo']} ({_pct(alto['recall'])}), una brecha mayor "
+                 f"que el ruido (2·se = {_n(f0['brecha_2se'])}).")
+        if alto["tasa_fp"] > bajo["tasa_fp"]:
+            texto += (f" A cambio, {alto['grupo']} recibe más avisos que no le sirven: falsas alarmas en el "
+                      f"{_pct(alto['tasa_fp'])} de sus pares no pertinentes, contra {_pct(bajo['tasa_fp'])}. "
+                      "No es un grupo mejor tratado: paga con fatiga de alertas lo que gana en recall.")
+        lineas.append(texto)
+    desc = sub[(sub["grupo"] == "Desconocido") & (sub["positivos"] >= E.MIN_POSITIVOS)]
+    for _, f in desc.iterrows():
+        resto = sub[(sub["subgrupo"] == f["subgrupo"]) & (sub["grupo"] != "Desconocido")]
+        if len(resto) and f["recall"] < resto["recall"].min() - 0.10:
+            lineas.append(
+                f"- **Sin dato de {nombres.get(f['subgrupo'], f['subgrupo']).lower()} ({f['publicaciones']:.0f} "
+                f"publicaciones):** recall de **{_pct(f['recall'])}**, contra {_pct(resto['recall'].min())} del peor "
+                "grupo con dato. No es una población sino un dato que falta, y por eso no se juzga como brecha, pero "
+                "el error cae sobre personas: "
+                + ("sin países de los autores, la feature `pais_funder_en_autores` vale 0 siempre, y el modelo pierde "
+                   "una de sus señales más fuertes. "
+                   if f["subgrupo"] == "region_investigador" else "")
+                + "Es el grupo al que más le falla GrantMatch, y nadie lo ve en el promedio.")
+    hay = bool(sub.drop_duplicates("subgrupo")["brecha_significativa"].any())
+    cierre = ("Las brechas significativas pasan a ser condición de retirada por grupo (§8.3), vigiladas en la dirección "
+              "en que aparecieron, junto con el recall de las publicaciones sin país."
+              if hay else "Ninguna brecha supera el ruido; igual quedan como condición de retirada por grupo (§8.3).")
+    return "**Lectura de los datos:**\n\n" + "\n".join(lineas) + "\n\n" + cierre
+
+
 def _fila_subgrupo(sub: pd.DataFrame, nombre: str) -> tuple[str, str, str, str]:
     t = sub[sub["subgrupo"] == nombre] if len(sub) else sub
     t = t[t["grupo"] != "Desconocido"] if len(t) else t
@@ -356,11 +406,7 @@ def memo(r: dict, fuente: str) -> str:
     dom = r.get("dominio_principal")
     por_que_dom = (f"`{dom[0]}` es el {_pct(dom[1])} de los pares: los dominios chicos tienen menos ejemplos"
                    if dom else "Los dominios con pocos ejemplos en train pueden quedar peor")
-    hay_brecha = bool(len(sub)) and bool(sub.drop_duplicates("subgrupo")["brecha_significativa"].any())
-    conclusion_sub = ("Hay al menos una brecha mayor que el ruido: pasa a ser condición de retirada por grupo (§8.3)."
-                      if hay_brecha else
-                      "Ninguna brecha supera el ruido con estos lotes. Igual queda como condición de retirada por "
-                      "grupo (§8.3), porque el lote siguiente puede cambiarlo.")
+    conclusion_sub = "\n\n" + conclusion_subgrupos(sub)
     return f"""# Memo PSet 4: secciones del Rol 3 (Paredes)
 
 > Generado con `python -m monitoreo.reporte` desde: **{fuente}**. Cada número sale de `docs/monitoreo.csv`,
