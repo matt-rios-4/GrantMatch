@@ -222,7 +222,7 @@ services:
       --backend-store-uri postgresql://${MLFLOW_DB_USER:-mlflow}:${MLFLOW_DB_PASSWORD:-mlflow}@mlflow-db:5432/${MLFLOW_DB_NAME:-mlflow}
       --serve-artifacts --artifacts-destination /mlartifacts
     ports:
-      - "127.0.0.1:5050:5000"
+      - "127.0.0.1:${MLFLOW_PORT:-5050}:5000"
     volumes:
       - mlflow_artifacts:/mlartifacts
 

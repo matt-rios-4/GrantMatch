@@ -60,7 +60,7 @@ tasks:
       - >-
         docker exec grantmatch-monitoreo python -m monitoreo.correr
         --lote {{ inputs.lote_id }} {{ inputs.cierre ? '--cierre' : '' }}
-        --salida /tmp/resumen_{{ inputs.lote_id }}.json
+        --salida /tmp/resumen_{{ inputs.lote_id }}.json 2>&1
 
   - id: resumen
     type: io.kestra.plugin.core.log.Log

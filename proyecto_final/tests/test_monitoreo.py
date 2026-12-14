@@ -466,3 +466,13 @@ def test_psi_de_faltantes_es_un_bin_propio():
     assert info["faltantes"] > 0.7 and t["psi"] > D.PSI_ALERTA and t["alerta"]
     sin_cambio = D.pruebas(r, _feats(2_000, 2)).set_index("feature").loc["coseno_embeddings"]
     assert not sin_cambio["alerta"]
+
+
+def test_lectura_snowflake_ordena_las_tablas_por_par():
+    from monitoreo import almacen as S
+
+    for tabla in (C.TABLA_LOTES, C.TABLA_PREDICCIONES, S.TABLA_EVALUACION):
+        sql, params = S.consulta(tabla, ["2025-01"])
+        assert sql.endswith("order by lote_id, work_key, award_key") and params == ["2025-01"]
+    sql, _ = S.consulta(C.TABLA_MONITOREO)
+    assert "order by" not in sql

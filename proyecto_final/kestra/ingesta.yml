@@ -195,7 +195,7 @@ tasks:
       - id: works_up_to_date
         type: io.kestra.plugin.core.log.Log
         message: >-
-          Works al día: última partición cargada {{ outputs.works_plan.row.LAST_LOADED }},
+          Works al día: última partición cargada {{ outputs.works_plan.row.LAST_LOADED ?? 'ninguna' }},
           último snapshot de OpenAlex {{ outputs.works_plan.row.SNAPSHOT_DATE }}.
 
   - id: load_summary
@@ -212,7 +212,7 @@ tasks:
     type: io.kestra.plugin.core.log.Log
     message: >-
       Works: particiones [{{ outputs.works_plan.row.DATES }}]
-      (última cargada antes: {{ outputs.works_plan.row.LAST_LOADED }}, snapshot {{ outputs.works_plan.row.SNAPSHOT_DATE }}{{ outputs.works_plan.row.TRUNCATED ? '; quedan particiones pendientes para la próxima corrida' : '' }}).
+      (última cargada antes: {{ outputs.works_plan.row.LAST_LOADED ?? 'ninguna (Bronze vacío)' }}, snapshot {{ outputs.works_plan.row.SNAPSHOT_DATE }}{{ outputs.works_plan.row.TRUNCATED ? '; quedan particiones pendientes para la próxima corrida' : '' }}).
       Filas por tabla (nuevas / totales): {{ outputs.load_summary.rows }}.
 
   # ---------------------------------------------------------------- transformaciones
@@ -230,7 +230,7 @@ tasks:
             - /var/run/docker.sock:/var/run/docker.sock
         containerImage: docker:27-cli
         commands:
-          - docker exec grantmatch-dbt sh -c "dbt deps && dbt build"
+          - docker exec grantmatch-dbt sh -c "dbt deps && dbt build" 2>&1
 
       - id: spark_obt
         type: io.kestra.plugin.scripts.shell.Commands
@@ -242,7 +242,7 @@ tasks:
             - /var/run/docker.sock:/var/run/docker.sock
         containerImage: docker:27-cli
         commands:
-          - docker exec grantmatch-spark-master /opt/spark-apps/run_obt.sh
+          - docker exec grantmatch-spark-master /opt/spark-apps/run_obt.sh 2>&1
 
 errors:
   - id: report_failure

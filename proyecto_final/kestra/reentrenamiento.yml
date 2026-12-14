@@ -66,7 +66,7 @@ tasks:
     commands:
       - >-
         cd /app && python -m src.reentrenar entrenar --almacen snowflake --kestra
-        --motivo "$MOTIVO" --lote-disparo "{{ inputs.lote_id }}"
+        --motivo "$MOTIVO" --lote-disparo "{{ inputs.lote_id }}" 2>&1
 
   - id: comparar
     type: io.kestra.plugin.scripts.shell.Commands
@@ -90,7 +90,7 @@ tasks:
     commands:
       - >-
         cd /app && python -m src.reentrenar comparar --almacen snowflake --kestra
-        --lote "{{ outputs.entrenar.vars.lote_evaluacion }}"
+        --lote "{{ outputs.entrenar.vars.lote_evaluacion }}" 2>&1
 
   - id: recomendacion
     type: io.kestra.plugin.core.log.Log
@@ -104,7 +104,7 @@ tasks:
   - id: esperar_aprobacion
     type: io.kestra.plugin.core.flow.Pause
     description: Sin pauseDuration espera indefinidamente a una persona (la regla recomienda, no decide).
-    inputs:
+    onResume:
       - id: aprobar
         type: BOOL
         defaults: false
@@ -125,19 +125,19 @@ tasks:
     containerImage: "{{ vars.imagen }}"
     env:
       MLFLOW_TRACKING_URI: "{{ envs.mlflow_tracking_uri }}"
-      MOTIVO_DECISION: "{{ outputs.esperar_aprobacion.inputs.motivo }}"
+      MOTIVO_DECISION: "{{ outputs.esperar_aprobacion.onResume.motivo }}"
     commands:
       - >-
         cd /app && python -m src.reentrenar decidir --kestra
-        {{ outputs.esperar_aprobacion.inputs.aprobar ? '--aprobar' : '--rechazar' }}
-        --motivo "$MOTIVO_DECISION"
+        {{ outputs.esperar_aprobacion.onResume.aprobar ? '--aprobar' : '--rechazar' }}
+        --motivo "$MOTIVO_DECISION" 2>&1
 
   - id: resultado
     type: io.kestra.plugin.core.log.Log
     message: >-
       Decisión humana: {{ outputs.decidir.vars.decision }}.
       Champion en producción: v{{ outputs.decidir.vars.champion_version }}
-      (anterior: v{{ outputs.decidir.vars.champion_anterior }}).
+      (anterior: v{{ outputs.decidir.vars.champion_anterior ?? 'sin cambio' }}).
       Si cambió, la API lo toma con POST /recargar y se verifica con GET /modelo.
 
 outputs:
