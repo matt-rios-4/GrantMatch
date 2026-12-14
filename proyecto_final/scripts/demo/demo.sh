@@ -31,3 +31,6 @@ preparar_demo() {
   kestra_ejecutar reentrenamiento -F "motivo=Demo del video: alerta de desempeño en 2025-13D" -F lote_id=2025-13D
   echo "Tarda ~17 min en llegar a la pausa. Comprueba con: reentrenamiento_en_pausa"
 }
+# id de la última ejecución de un flujo
+ultima_ejecucion() { _k "$KESTRA/executions/search?namespace=grantmatch&flowId=$1&size=1&sort=state.startDate:desc" \
+  | python -c 'import sys,json; r=json.load(sys.stdin)["results"]; print(r[0]["id"] if r else "")'; }

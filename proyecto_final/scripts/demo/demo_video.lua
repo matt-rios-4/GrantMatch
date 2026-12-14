@@ -5,7 +5,7 @@
 -- Abortar: ⌃⌥⌘Q
 local RAIZ = debug.getinfo(1, "S").source:sub(2):match("(.*)/scripts/demo/[^/]+$")
 local UI = "http://localhost:8080/ui/main/executions/grantmatch/"
-local INGESTA = "ingest_openalex_bronze/ve9Js4QBaaRN7pDZcwjAU"
+local INGESTA = "ingest_openalex_bronze/ve9Js4QBaaRN7pDZcwjAU"   -- ejecución completa del ensayo real
 local MONITOREO_13D = "monitoreo/47Pb9sxXyWs4YR5nWNstsN"
 local TABLERO = "http://localhost:8501"
 
@@ -73,51 +73,51 @@ local function guion()
   hs.application.get("Google Chrome"):mainWindow():setFrame({ x = marco.x, y = marco.y + 76, w = marco.w, h = marco.h - 76 })
   esperar(1)
 
-  subtitulo("1/7 · Toda la infraestructura se levanta con un solo comando")
+  subtitulo("Paso 1 de 7 · Levantar la infraestructura")
   comando("docker compose up -d", 10)
   comando("docker compose ps --format 'table {{.Service}}\\t{{.Status}}'", 7)
 
-  subtitulo("2/7 · Ingesta: OpenAlex → Bronze → dbt (Silver, Gold) → Spark (OBT), orquestada por Kestra")
-  comando("kestra_ejecutar ingest_openalex_bronze -F works_files_per_day=1", 4)
-  subtitulo("2/7 · La ingesta tarda ~12 min: esta es una ejecución completa del mismo flujo")
-  chrome(UI .. INGESTA .. "/gantt", 13)
-  subtitulo("2/7 · Filas por capa en Snowflake: la OBT queda con 261 633 pares publicación–financiamiento")
+  subtitulo("Paso 2 de 7 · Ingesta hasta la OBT: Kestra → Snowflake → dbt → Spark")
+  comando("kestra_ejecutar ingest_openalex_bronze -F works_files_per_day=1", 3)
+  local nueva = sh("ultima_ejecucion ingest_openalex_bronze")
+  chrome(UI .. "ingest_openalex_bronze/" .. nueva .. "/gantt", 10)
+  subtitulo("Paso 2 de 7 · Ingesta hasta la OBT (ejecución completa del mismo flujo, ~12 min)")
+  chrome(UI .. INGESTA .. "/topology", 9)
+  chrome(UI .. INGESTA .. "/gantt", 12)
+  chrome(UI .. INGESTA .. "/logs", 9)
   comando("python scripts/demo/filas.py", 10)
 
-  subtitulo("3/7 · API de predicción: modelo en producción y una solicitud válida")
+  subtitulo("Paso 3 de 7 · Predicción válida y entrada inválida")
   comando("curl -s $API/modelo | jq", 3)
   comando("curl -s -X POST $API/predecir -H 'Content-Type: application/json' -d @scripts/demo/par_valido.json | jq '.[0]'", 6)
-  subtitulo("3/7 · Entrada inválida (30 de febrero): el contrato la rechaza con 422")
   comando("curl -s -w '\\nHTTP %{http_code}\\n' -X POST $API/predecir -H 'Content-Type: application/json' -d @scripts/demo/par_invalido.json", 6)
 
-  subtitulo("4/7 · Lote con deriva (2025-13D): el monitoreo de Kestra calcula PSI y desempeño")
-  chrome(UI .. MONITOREO_13D .. "/logs", 10)
-  subtitulo("4/7 · Tablero: el PSI de la similitud texto–tema salta a 1,38 (umbral 0,25)")
-  chrome(TABLERO, 14)
-  subtitulo("4/7 · Alertas altas del lote con deriva en PROD.ALERTAS")
+  subtitulo("Paso 4 de 7 · El lote con deriva (2025-13D) dispara alertas")
+  chrome(UI .. MONITOREO_13D .. "/gantt", 7)
+  chrome(UI .. MONITOREO_13D .. "/logs", 9)
+  chrome(TABLERO, 8)
+  for _ = 1, 8 do hs.eventtap.scrollWheel({ 0, -4 }, {}, "line"); esperar(1) end
+  esperar(3)
   comando("python scripts/demo/alertas.py 2025-13D", 8)
 
-  subtitulo("5/7 · La alerta disparó el reentrenamiento: el challenger espera aprobación humana")
-  chrome(UI .. "reentrenamiento/" .. PAUSADO .. "/gantt", 10)
+  subtitulo("Paso 5 de 7 · Reentrenamiento con pausa de aprobación (se aprueba para mostrar el cambio)")
+  chrome(UI .. "reentrenamiento/" .. PAUSADO .. "/gantt", 9)
   chrome(UI .. "reentrenamiento/" .. PAUSADO .. "/logs", 10)
-  subtitulo("5/7 · La regla recomienda mantener; aprobamos aquí solo para mostrar el cambio de modelo")
   comando("kestra_aprobar " .. PAUSADO .. " true 'Aprobado en la demo para mostrar el cambio de champion'", 3)
   chrome(UI .. "reentrenamiento/" .. PAUSADO .. "/gantt", 4)
   for _ = 1, 50 do if estado(PAUSADO) == "SUCCESS" then break end esperar(3) end
   esperar(3)
-  subtitulo("5/7 · MLflow: el alias champion pasó a la versión nueva")
   chrome(MLFLOW, 9)
-  subtitulo("5/7 · La API toma el nuevo champion sin reconstruir la imagen")
   comando("admin recargar | jq '{version, alias, run_id}'", 6)
 
-  subtitulo("6/7 · Rollback: vuelve el champion anterior")
+  subtitulo("Paso 6 de 7 · Rollback de versión")
   comando("python -m src.reentrenar rollback", 12)
-  comando("admin recargar | jq '{version, alias, run_id}'", 6)
+  comando("admin recargar | jq '{version, alias, run_id}'", 5)
+  chrome(MLFLOW, 7)
 
-  subtitulo("7/7 · Interruptor de respaldo: la regla de negocio reemplaza al modelo")
+  subtitulo("Paso 7 de 7 · Interruptor de respaldo")
   comando("admin respaldo -d '{\"activo\": true}' | jq '{nombre, version, respaldo}'", 4)
   comando("curl -s -X POST $API/predecir -H 'Content-Type: application/json' -d @scripts/demo/par_valido.json | jq '.[0] | {probabilidad, decision, modelo_version, respaldo}'", 5)
-  subtitulo("7/7 · Se apaga el interruptor y vuelve el modelo")
   comando("admin respaldo -d '{\"activo\": false}' | jq '{nombre, version, respaldo}'", 4)
   comando("curl -s -X POST $API/predecir -H 'Content-Type: application/json' -d @scripts/demo/par_valido.json | jq '.[0] | {probabilidad, decision, modelo_version, respaldo}'", 6)
 
