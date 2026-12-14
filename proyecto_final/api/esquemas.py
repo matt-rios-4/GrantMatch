@@ -61,6 +61,8 @@ class Solicitud(Esquema):
 
 
 class Prediccion(Esquema):
+    id_prediccion: str
+    ts: str
     work_key: str
     award_key: str
     probabilidad: float
@@ -81,3 +83,9 @@ class Modelo(Esquema):
     run_id: str | None
     respaldo: bool
     umbral: float | None = Field(description="Umbral HGB. En respaldo la regla emite la decisión binaria.")
+
+
+class Metricas(Esquema):
+    solicitudes: int
+    por_codigo: dict[str, int]
+    latencia_ms: dict[str, float | None]
