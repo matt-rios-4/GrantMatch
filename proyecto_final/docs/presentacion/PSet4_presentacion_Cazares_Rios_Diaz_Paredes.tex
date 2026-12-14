@@ -99,11 +99,13 @@
 % NOTAS DEL ORADOR / CIFRAS A CONFIRMAR
 % Todas las cifras salen de docs/resultado_negocio.csv, subgrupos.csv,
 % criterio_retirada.md y reentrenamiento.md (simulacion 2025, 13 lotes).
-% Todavia NO se corrio el ensayo real en Kestra + Snowflake. Al correrlo,
-% confirmar y, si cambian, actualizar:
-%   - costos totales: modelo 210 764 / regla 608 174 / nada 619 700 (USD)
-%   - ahorro 397 410 (65 % frente a la regla), el modelo gana en 13 de 13 lotes
-%   - p@3 0,35 (modelo) vs 0,26 (regla); recall 0,88 vs 0,04
+% Cifras confirmadas con el ensayo real en Kestra + Snowflake (docs/ensayo_real.md,
+% PR #29): AP por lote igual al local; costo del modelo 210 746 (local 210 764);
+% p@3 real promedio de los 12 lotes normales 0,345 (cambia por empates de puntaje).
+% Pendiente de confirmar:
+%   - costos totales: modelo 210 746 / regla 608 174 / nada 619 700 (USD)
+%   - ahorro 397 428 (65 % frente a la regla), el modelo gana en 13 de 13 lotes
+%   - p@3 0,345 real (modelo) vs 0,26 (regla, no re-medida); recall 0,88 vs 0,04 (local)
 %   - lote alterado 2025-13D: AP 0,274 bajo el piso 0,370; challenger rechazado
 %   - recall de "pais desconocido" 0,39 (311 publicaciones)
 %   - ahorro con solo las 3 destacadas: 480 820 (22 %), no 65 %
@@ -142,7 +144,7 @@
     \node[anchor=south west,text width=0.88\paperwidth,align=left]
       at ([xshift=1.0cm,yshift=0.45cm]current page.south west)
       {\color{tGris}\footnotesize Continuación del pitch del PSet 1 (Becas con Ruta). Las cifras de aquel pitch eran
-       metas de diseño; las de esta presentación vienen de una \textbf{simulación con datos de 2025}, no de un piloto real.};
+       metas de diseño; las de esta presentación vienen de un \textbf{ensayo de punta a punta con datos de 2025 reordenados}, no de un piloto real.};
   \end{tikzpicture}
 \end{frame}
 
@@ -195,11 +197,11 @@
 \end{frame}
 
 %───────────────────── 4. VALOR ─────────────────────
-\begin{frame}{Cuánto valor generó: USD 397 410 menos en errores (65\,\%)}
+\begin{frame}{Cuánto valor generó: USD 397 428 menos en errores (65\,\%)}
   \begin{columns}[T]
     \begin{column}{0.55\textwidth}
       \begin{center}
-        {\color{tCian}\ttfamily\fontsize{30}{32}\selectfont\textbf{USD 397\,410}}\\[2pt]
+        {\color{tCian}\ttfamily\fontsize{30}{32}\selectfont\textbf{USD 397\,428}}\\[2pt]
         {\color{tTxt}\small de costo de error evitado en 2025 frente a la regla actual}
       \end{center}
       \vspace{0.1cm}
@@ -207,7 +209,7 @@
       \small
       \begin{tabular}{@{}P{3.6cm}r@{}}
         \hdr{POLÍTICA} & \hdr{COSTO TOTAL}\\
-        \color{tCian}Con el modelo & \color{tCian}USD 210\,764\\
+        \color{tCian}Con el modelo & \color{tCian}USD 210\,746\\
         \color{tNara}Regla actual & \color{tNara}USD 608\,174\\
         \color{tGris}No hacer nada & \color{tGris}USD 619\,700
       \end{tabular}
@@ -221,7 +223,7 @@
     \end{column}
   \end{columns}
   \vspace{0.12cm}
-  \begin{center}\nota{Los costos USD 2 y USD 20 son \textbf{supuestos nuestros}, no medidos. Con otros valores cambia la cifra.}\end{center}
+  \begin{center}\nota{Los costos USD 2 y USD 20 son \textbf{supuestos nuestros}, no medidos. Con otros valores cambia la cifra. Cifras del ensayo real; la regla viene de la simulación.}\end{center}
 \end{frame}
 
 %───────────────────── 5. POR LOTE ─────────────────────
@@ -232,7 +234,7 @@
   \vspace{-0.15cm}
   \begin{center}
     {\small El modelo cuesta menos que la regla en \textbf{13 de 13 lotes}, incluido el de datos alterados.}\\
-    \nota{La regla casi no se separa de \emph{no hacer nada} porque casi no avisa. Es una simulación que reordena datos de 2025, no tráfico real.}
+    \nota{La regla casi no se separa de \emph{no hacer nada} porque casi no avisa. Corrió en la infraestructura real, pero con datos de 2025 reordenados: no es tráfico real.}
   \end{center}
 \end{frame}
 
@@ -242,7 +244,7 @@
     \begin{column}{0.49\textwidth}
       \panel{tCian}{0.385\paperwidth}{%
         {\color{tCian}\ttfamily\small LOS 3 DESTACADOS}\\[5pt]
-        \small De cada 3 avisos destacados, \textbf{cerca de 1 es correcto} (35\,\%).
+        \small De cada 3 avisos destacados, \textbf{cerca de 1 es correcto} (unos 35\,\%, varía 2 puntos por mes).
         Con la regla actual es cerca de 1 de cada 4 (26\,\%).\\[3pt]
         \footnotesize Consecuencia: la persona pierde menos tiempo en avisos que no sirven.}
     \end{column}
@@ -256,7 +258,7 @@
   \end{columns}
   \vspace{0.3cm}
   \begin{center}
-    {\color{tRojo}\small\textbf{Ojo:} el ahorro de USD 397\,410 supone mantener visible la lista completa.}\\
+    {\color{tRojo}\small\textbf{Ojo:} el ahorro de USD 397\,428 supone mantener visible la lista completa.}\\
     {\small Si solo se mostraran los 3 destacados, el ahorro baja a USD 138\,880 (22\,\%).}
   \end{center}
 \end{frame}
@@ -282,25 +284,27 @@
 \end{frame}
 
 %───────────────────── 8. VIGILANCIA ─────────────────────
-\begin{frame}{Detectó un lote dañado y una persona frenó el cambio}
+\begin{frame}{Detectó un lote dañado y una persona frenó 3 cambios}
   \begin{columns}[T]
     \begin{column}{0.49\textwidth}
       \panel{tNara}{0.385\paperwidth}{%
-        {\color{tNara}\ttfamily\small QUÉ PASÓ}\\[4pt]
-        \footnotesize Alteramos a propósito un lote (texto vacío). El sistema lo \textbf{detectó solo}, lanzó alertas
-        y entrenó un modelo nuevo. Una persona lo \textbf{rechazó}: no mejoraba lo suficiente.}
+        {\color{tNara}\ttfamily\small EL LOTE DAÑADO}\\[4pt]
+        \footnotesize Alteramos a propósito un lote (texto vacío). El sistema lo \textbf{detectó solo} y
+        entrenó un modelo nuevo. Una persona lo \textbf{rechazó}: no mejoraba lo suficiente.
+        Aun dañado, el modelo costó USD 18\,410 frente a USD 35\,656 de la regla.}
     \end{column}
     \begin{column}{0.49\textwidth}
-      \panel{tVerde}{0.385\paperwidth}{%
-        {\color{tVerde}\ttfamily\small POR QUÉ IMPORTA}\\[4pt]
-        \footnotesize Cambiar de modelo sin una mejora real cuesta y arriesga. Aun con el lote dañado, el modelo
-        costó USD 18\,410 frente a USD 35\,656 de la regla: \textbf{no hubo que improvisar}.}
+      \panel{tMora}{0.385\paperwidth}{%
+        {\color{tMora}\ttfamily\small 2 FALSAS ALARMAS}\\[4pt]
+        \footnotesize En meses normales, el medidor de los 3 destacados dio alarma por ruido y el sistema
+        propuso cambiar el modelo \textbf{dos veces}. La revisión humana vio que no mejoraba y lo frenó.
+        Sin esa persona, se habría cambiado de modelo sin razón.}
     \end{column}
   \end{columns}
   \vspace{0.25cm}
   \begin{center}
-    {\small La calidad de ese lote cayó por debajo del mínimo aceptado (0,27 frente a 0,37).}\\
-    {\small\color{tCian}Consecuencia: los avisos de ese mes se retienen hasta corregir la fuente; un modelo nuevo no arregla datos dañados.}
+    {\small\color{tCian}Consecuencia: los avisos del lote dañado se retienen hasta corregir la fuente;\\
+    un modelo nuevo no arregla datos dañados, y la supervisión humana evita cambios innecesarios.}
   \end{center}
 \end{frame}
 
@@ -331,14 +335,14 @@
     \begin{column}{0.49\textwidth}
       \panel{tRojo}{0.385\paperwidth}{%
         {\color{tRojo}\ttfamily\small INTERRUPTOR DE RESPALDO}\\[4pt]
-        \footnotesize Con una sola instrucción el servicio vuelve a la regla anterior, sin reiniciarse y sin
-        borrar nada. Probado con el servicio real. \textbf{Costo:} casi no se envían avisos, así que es un
+        \footnotesize El servicio vuelve a la regla anterior sin borrar nada. Probado en el ensayo real
+        con una variable de configuración; el comando con clave de administrador queda pendiente. \textbf{Costo:} casi no se envían avisos, así que es un
         modo seguro, no un modo bueno.}
     \end{column}
     \begin{column}{0.49\textwidth}
       \panel{tMora}{0.385\paperwidth}{%
         {\color{tMora}\ttfamily\small SUPERVISIÓN HUMANA}\\[4pt]
-        \footnotesize Una persona decide si el modelo nuevo reemplaza al actual y revisa cada semana
+        \footnotesize Una persona decide si el modelo nuevo reemplaza al actual (en el ensayo frenó 2 falsas alarmas) y revisa cada semana
         50 avisos destacados más los casos de país desconocido. El aviso es informativo: la decisión de
         postular es del investigador.}
     \end{column}
@@ -360,7 +364,7 @@
         de ahorro depende de ellos.}\\[5pt]
       \panel{tRojo}{0.385\paperwidth}{%
         {\color{tRojo}\ttfamily\small NO ES TRÁFICO REAL}\\[3pt]
-        \footnotesize La simulación reordena datos de 2025 en 13 meses; nadie recibió un aviso de verdad.}
+        \footnotesize El ensayo corrió en la infraestructura real, pero con datos de 2025 reordenados en 13 meses; nadie recibió un aviso de verdad.}
     \end{column}
     \begin{column}{0.49\textwidth}
       \panel{tNara}{0.385\paperwidth}{%
@@ -372,6 +376,8 @@
         \footnotesize No medimos postulaciones completadas, que era el resultado prometido en el PSet 1.}
     \end{column}
   \end{columns}
+  \vspace{0.1cm}
+  \begin{center}\nota{Hallazgo del ensayo: cerca de 3 de cada 4 avisos reciben el mismo puntaje y eso mete ruido en la medida de los 3 destacados.\\ Queda documentado; no lo corregimos todavía.}\end{center}
 \end{frame}
 
 %───────────────────── 12. RECOMENDACIÓN ─────────────────────
@@ -393,6 +399,7 @@
         \item \textbf{Validar los costos} (USD 2 y USD 20) con usuarios reales.
         \item \textbf{Medir postulaciones completadas}, la métrica del pitch.
         \item \textbf{Revisar el grupo de país desconocido} y corregirlo.
+        \item \textbf{Afinar la alarma de los 3 destacados} (empates de puntaje) para evitar falsas alarmas.
       \end{itemize}
     \end{column}
   \end{columns}
@@ -406,13 +413,14 @@
   \renewcommand{\arraystretch}{1.2}
   \begin{tabular}{@{}P{3.2cm}rrrr@{}}
     \hdr{POLÍTICA} & \hdr{AVISOS} & \hdr{ACIERTOS} & \hdr{PERDIDAS} & \hdr{COSTO USD}\\
-    Con el modelo & 95\,854 & 27\,302 & 3\,683 & 210\,764\\
+    Con el modelo & 95\,854 & 27\,302 & 3\,683 & 210\,746\\
     Regla actual & 7\,393 & 1\,196 & 29\,789 & 608\,174\\
     No hacer nada & 0 & 0 & 30\,985 & 619\,700\\
     Solo 3 destacados & 25\,050 & 8\,590 & 22\,395 & 480\,820
   \end{tabular}
   \vspace{0.2cm}
   \begin{itemize}\footnotesize\setlength\itemsep{1pt}
+    \item Avisos y aciertos son de la simulación local; el costo del modelo es del ensayo real (18 USD menos por empates).
     \item Costo = 2 USD por aviso inútil + 20 USD por oportunidad perdida (supuestos, relación 1 a 10).
     \item Oportunidad real = convocatoria vinculada a la publicación en registros públicos (OpenAlex); 30\,985 en 13 lotes.
     \item Costo por publicación: USD 25 con el modelo, USD 73 con la regla.
@@ -446,6 +454,7 @@
     \item \textbf{Patrón:} batch mensual; un lote se puntúa en menos de 1 s; la API responde en unos 50 ms por par.
     \item \textbf{Reentrenamiento:} el challenger reemplaza al champion solo si mejora precision@3 en más de 0,0031 sin bajar la precisión promedio más de 0,0072, y con aprobación humana.
     \item \textbf{Lote alterado (2025-13D):} deriva PSI 1,38 y 0,99 (umbral 0,25); precisión promedio 0,274 frente al piso 0,370; challenger 0,2777 frente a 0,2741, rechazado.
+    \item \textbf{Ensayo real (Kestra + Snowflake):} 13 lotes en unos 21 min; AP igual al local; costo 210\,746; 2 reentrenos por falsas alarmas de p@3 rechazados; rollback probado.
     \item \textbf{Infraestructura:} Kestra (orquestación), dbt y Spark sobre Snowflake, MLflow para versiones; Docker Compose.
   \end{itemize}
 \end{frame}
