@@ -1,0 +1,18 @@
+{
+  "filas": 5485,
+  "publicaciones": 300,
+  "positivos": 1097,
+  "semilla": 42,
+  "sha256": "4f036f44ec1761f808989b827420d886653f871a7480659f92e4d5f36637f211",
+  "muestra": {
+    "ap": 0.36524446553111295,
+    "p_at_3": 0.3244444444444444
+  },
+  "mlflow_test_completo": {
+    "ap": 0.3939344370131193,
+    "p_at_3": 0.34774428052170187,
+    "filas": 143960,
+    "version": 1,
+    "run_id": "c8b890ff52e74715bf1d1ef5ba95b89b"
+  }
+}

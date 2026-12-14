@@ -53,7 +53,7 @@ def cargar_respaldo(motivo):
 
 
 def cargar_principal(uri=contrato.URI_MODELO):
-    """Resuelve el alias una vez y carga la versión inmutable que se va a reportar."""
+    """Acepta models:/nombre@alias o models:/nombre/<version>; carga siempre la versión inmutable que se reporta."""
     try:
         import mlflow.sklearn
         from mlflow import MlflowClient
@@ -66,9 +66,13 @@ def cargar_principal(uri=contrato.URI_MODELO):
             info = InfoModelo(meta["modelo_registrado"], str(meta["version"]), meta["alias"], meta["run_id"], False)
             ruta = str(contrato.MODELO_FIXTURE)
         else:
-            nombre, alias = uri.removeprefix("models:/").split("@")
+            nombre, arroba, alias = uri.removeprefix("models:/").partition("@")
             cliente = MlflowClient()
-            version = cliente.get_model_version_by_alias(nombre, alias)
+            if arroba:
+                version = cliente.get_model_version_by_alias(nombre, alias)
+            else:  # models:/nombre/<version>: versión explícita, sin alias
+                nombre, _, numero = nombre.rpartition("/")
+                version = cliente.get_model_version(nombre, numero)
             tags = cliente.get_run(version.run_id).data.tags
             info = InfoModelo(nombre, str(version.version), alias, tags.get("run_id_original") or version.run_id, False)
             ruta = f"models:/{nombre}/{version.version}"
