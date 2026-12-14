@@ -43,8 +43,8 @@ cp .env.example .env      # completar Snowflake, KESTRA_PASSWORD y, si aplica, l
 ## Levantar la infraestructura
 
 ```bash
-docker compose up -d                    # Kestra, Spark, dbt y MLflow
-docker compose --profile app up -d      # + API y tablero (cuando existan api/ y monitoreo/tablero/)
+mkdir -p data/api && chmod 777 data/api   # registro de la API (el contenedor corre sin privilegios)
+docker compose up -d --build              # Kestra, Spark, dbt, MLflow, API, tablero, monitoreo e imagen batch
 ```
 
 | Servicio | URL |
@@ -73,7 +73,7 @@ La corrida importada lleva el tag `run_id_original`; el run_id que se reporta es
 3. **OBT:** `spark/run_obt.sh` (lo dispara la ingesta)
 4. **EDA y modelo:** `notebooks/01–05` (ver la sección de notebooks del PSet 3 en `../pset_3/README.md`)
 5. **Registro:** `models:/grantmatch-modelo@champion` (versión 1)
-6. **API:** `docker compose --profile app up -d api` (o `uvicorn api.main:app` con `MLFLOW_TRACKING_URI`). Detalle, registro de predicciones y recarga del modelo en [`api/README.md`](api/README.md).
+6. **API:** `docker compose up -d api` (imagen `ghcr.io/matt-rios-4/grantmatch-api:<sha>` de `cd.yml`; `API_TAG` en `.env` fija la versión) (o `uvicorn api.main:app` con `MLFLOW_TRACKING_URI`). Detalle, registro de predicciones y recarga del modelo en [`api/README.md`](api/README.md).
 
    ```bash
    python3 -c 'import json; d=json.load(open("tests/fixtures/modelo/input_example.json"), parse_constant=lambda _: None); print(json.dumps({"pares": [dict(zip(d["columns"], d["data"][0]))]}))' > /tmp/par.json

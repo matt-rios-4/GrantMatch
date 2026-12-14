@@ -5,7 +5,7 @@
 #   Kestra    http://localhost:8080   (ingesta, lotes, monitoreo, reentrenamiento)
 #   Spark     http://localhost:8090   (OBT)
 #   MLflow    http://localhost:5050   (tracking y registry)
-#   API       http://localhost:8000   (Rol 2)      perfil "app" hasta que exista api/
+#   API       http://localhost:8000   (Rol 2)
 #   Tablero   http://localhost:8501   (Rol 3)
 #   Monitoreo contenedor sin puerto que usa kestra/monitoreo.yml (docker exec grantmatch-monitoreo ...)
 # Snowflake es externo (SaaS): se configura en .env
@@ -88,6 +88,8 @@ services:
       ENV_AWS_SECRET_ACCESS_KEY: ${AWS_SECRET_ACCESS_KEY:-}
       ENV_MLFLOW_TRACKING_URI: http://mlflow:5000
       ENV_API_URL: http://api:8000
+      # Ruta de proyecto_final/data EN EL HOST: los flujos montan esa carpeta en los contenedores batch.
+      ENV_GRANTMATCH_DATA_DIR: ${GRANTMATCH_DATA_DIR:-${PWD}/data}
       KESTRA_CONFIGURATION: |
         datasources:
           postgres:
@@ -225,14 +227,14 @@ services:
       - mlflow_artifacts:/mlartifacts
 
   # ---------------------------------------------------------- API (Rol 2)
-  # Carga models:/grantmatch-modelo@champion al arrancar: cambiar de versión = mover el alias, no reconstruir.
-  # En el cierre (cd.yml) la imagen pasa a ghcr.io/matt-rios-4/grantmatch-api:<sha>.
+  # Carga models:/grantmatch-modelo@champion al arrancar: cambiar de versión = mover el alias y POST /recargar, no reconstruir.
+  # Imagen publicada por cd.yml en cada merge a main con las pruebas en verde (tag = hash del commit).
+  # Fijar una versión: API_TAG=<sha> en .env. Si no se puede bajar de GHCR, compose la construye en local.
   api:
-    profiles: ["app"]
     build:
       context: .
       dockerfile: api/Dockerfile
-    image: ${API_IMAGE:-grantmatch-api:local}
+    image: ghcr.io/matt-rios-4/grantmatch-api:${API_TAG:-latest}
     container_name: grantmatch-api
     depends_on: [mlflow]
     ports:
@@ -245,6 +247,18 @@ services:
       GRANTMATCH_REGISTRO_DIR: /app/data/api
     volumes:
       - ./data/api:/app/data/api  # registro JSONL de predicciones y solicitudes (se carga a PROD.PREDICCIONES)
+
+  # ---------------------------------------------------------- Imagen batch (Rol 1 / Tech Lead)
+  # Solo construye grantmatch-batch:local, la imagen con la que Kestra corre produccion_lotes y reentrenamiento,
+  # y termina. `docker compose up -d --build` la reconstruye junto con el resto.
+  batch:
+    build:
+      context: .
+      dockerfile: batch/Dockerfile
+    image: grantmatch-batch:local
+    container_name: grantmatch-batch-build
+    command: ["python", "-c", "print('imagen grantmatch-batch:local lista')"]
+    restart: "no"
 
   # ---------------------------------------------------------- Tablero (Rol 3)
   tablero:
