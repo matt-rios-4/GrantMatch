@@ -15,7 +15,7 @@ digraph arquitectura {
     B [label=<<B>BRONZE</B><BR/><FONT POINT-SIZE="12.5">VARIANT crudo</FONT>>];
     S [label=<<B>SILVER</B><BR/><FONT POINT-SIZE="12.5">dbt · tipado, dedup</FONT>>];
     G [label=<<B>GOLD</B><BR/><FONT POINT-SIZE="12.5">dbt · star schema</FONT>>];
-    O [label=<<B>OBT</B><BR/><FONT POINT-SIZE="12.5">Spark · 1,88 M pares</FONT>>];
+    O [label=<<B>OBT</B><BR/><FONT POINT-SIZE="12.5">Spark · 261 633 pares</FONT>>];
     B -> S -> G -> O [penwidth=2.0, constraint=true];
   }
 
