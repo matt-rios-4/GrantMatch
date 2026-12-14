@@ -1,0 +1,453 @@
+% ============================================================
+%  PSet 4 - Presentacion ejecutiva: GrantMatch
+%  Fundamentos de Ciencia de Datos: End to End - USFQ
+%  Tema oscuro adaptado de presentacion_theremin.tex (Electronica).
+%  Compilar con:  ./build.sh
+% ============================================================
+\documentclass[aspectratio=169,11pt]{beamer}
+
+\usepackage{fontspec}
+\defaultfontfeatures{Ligatures=TeX}
+\usepackage[spanish,es-noquoting,es-nodecimaldot]{babel}
+\usepackage{tikz}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{colortbl}
+\usetikzlibrary{calc,arrows.meta}
+
+%=================== TEMA OSCURO ===================
+\usetheme{default}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{caption}{}
+
+\definecolor{tBG}{HTML}{0A1520}
+\definecolor{tPanel}{HTML}{122232}
+\definecolor{tLine}{HTML}{1E3448}
+\definecolor{tCian}{HTML}{00E5D0}
+\definecolor{tVerde}{HTML}{2BD97C}
+\definecolor{tNara}{HTML}{FF9E45}
+\definecolor{tMora}{HTML}{B47CFF}
+\definecolor{tAzul}{HTML}{4DA3FF}
+\definecolor{tRojo}{HTML}{FF5C57}
+\definecolor{tTxt}{HTML}{E6EDF3}
+\definecolor{tGris}{HTML}{7D8FA1}
+
+\setbeamercolor{background canvas}{bg=tBG}
+\setbeamercolor{normal text}{fg=tTxt}
+\setbeamercolor{structure}{fg=tCian}
+\setbeamercolor{alerted text}{fg=tCian}
+\setbeamercolor{itemize item}{fg=tCian}
+\setbeamercolor{itemize subitem}{fg=tGris}
+\setbeamertemplate{itemize item}{\color{tCian}\rule[0.4ex]{0.7ex}{0.7ex}}
+\setbeamertemplate{itemize subitem}{\color{tGris}\rule[0.4ex]{0.5ex}{0.5ex}}
+
+\newcommand{\sep}{\;\ensuremath{\cdot}\;}
+\newcommand{\mono}[1]{{\ttfamily #1}}
+\newcommand{\nota}[1]{{\color{tGris}\footnotesize #1}}
+
+% --- fondo: rejilla tenue + marcas de esquina ---
+\setbeamertemplate{background}{%
+  \begin{tikzpicture}[remember picture,overlay]
+    \draw[tLine,line width=0.25pt,opacity=0.5,step=0.9cm]
+      (current page.south west) grid (current page.north east);
+    \foreach \p in {north west, north east, south west, south east}{
+      \fill[tCian,opacity=0.35] ($(current page.\p)!0.035!(current page.center)$) circle (1.6pt);}
+  \end{tikzpicture}}
+
+% --- frametitle: barra cian + titulo ---
+\setbeamertemplate{frametitle}{%
+  \vspace{0.30cm}\hspace{0.75cm}%
+  \begin{tikzpicture}
+    \node[anchor=west,inner sep=0] at (0,0) {\textcolor{tCian}{\rule{3pt}{0.72cm}}};
+    \node[anchor=west,inner sep=0,xshift=0.28cm] at (0,0.10)
+      {\color{tTxt}\Large\bfseries\insertframetitle};
+    \node[anchor=west,inner sep=0,xshift=0.28cm] at (0,-0.26)
+      {\color{tGris}\ttfamily\tiny // grantmatch};
+  \end{tikzpicture}}
+
+% --- footline ---
+\setbeamertemplate{footline}{%
+  \hbox{\begin{beamercolorbox}[wd=\paperwidth,ht=2.4ex,dp=1.2ex,leftskip=0.85cm,rightskip=0.85cm]{}%
+    \ttfamily\tiny\color{tGris}GRANTMATCH\hfill
+    C\'azares \sep R\'ios \sep D\'iaz \sep Paredes\hfill
+    \color{tCian}\insertframenumber
+  \end{beamercolorbox}}}
+
+% --- panel con borde de color ---
+\newcommand{\panel}[3]{%
+  \begin{tikzpicture}
+    \node[rounded corners=5pt, fill=tPanel, draw=#1, line width=1.3pt,
+          text=tTxt, text width=#2, inner sep=9pt, align=left]
+      {#3};
+  \end{tikzpicture}}
+
+% --- KPI ---
+\newcommand{\kpi}[3]{%
+  \begin{center}
+    {\color{#1}\ttfamily\fontsize{19}{21}\selectfont\textbf{#2}}\\[3pt]
+    {\color{tGris}\footnotesize #3}
+  \end{center}}
+
+% --- filas de tabla oscuras ---
+\newcommand{\hdr}[1]{{\color{tCian}\ttfamily\footnotesize #1}}
+\newcolumntype{P}[1]{>{\raggedright\arraybackslash\leavevmode}p{#1}}
+\renewcommand{\arraystretch}{1.35}
+
+
+% ============================================================================
+% NOTAS DEL ORADOR / CIFRAS A CONFIRMAR
+% Todas las cifras salen de docs/resultado_negocio.csv, subgrupos.csv,
+% criterio_retirada.md y reentrenamiento.md (simulacion 2025, 13 lotes).
+% Todavia NO se corrio el ensayo real en Kestra + Snowflake. Al correrlo,
+% confirmar y, si cambian, actualizar:
+%   - costos totales: modelo 210 764 / regla 608 174 / nada 619 700 (USD)
+%   - ahorro 397 410 (65 % frente a la regla), el modelo gana en 13 de 13 lotes
+%   - p@3 0,35 (modelo) vs 0,26 (regla); recall 0,88 vs 0,04
+%   - lote alterado 2025-13D: AP 0,274 bajo el piso 0,370; challenger rechazado
+%   - recall de "pais desconocido" 0,39 (311 publicaciones)
+%   - ahorro con solo las 3 destacadas: 480 820 (22 %), no 65 %
+% Supuestos NO medidos: costo de un aviso inutil USD 2, de una oportunidad
+% perdida USD 20.
+% ============================================================================
+\tikzset{
+  caja/.style={rounded corners=4pt, fill=tPanel, draw=#1, line width=1.2pt, text=tTxt,
+               text width=2.75cm, minimum height=1.45cm, inner sep=5pt, align=center, font=\footnotesize},
+  flecha/.style={-{Stealth[length=5pt]}, line width=1.2pt, color=tCian},
+  punto/.style={-{Stealth[length=4pt]}, line width=0.9pt, color=tGris, dashed}}
+\newcommand{\fuente}[1]{{\color{tGris}\scriptsize #1}}
+
+\begin{document}
+
+%───────────────────── 1. PORTADA ─────────────────────
+\begin{frame}[plain]
+  \begin{tikzpicture}[remember picture,overlay]
+    \draw[tCian,line width=1.2pt,opacity=0.8]
+      ([xshift=1.0cm,yshift=-1.0cm]current page.north west) --
+      ([xshift=-1.0cm,yshift=-1.0cm]current page.north east);
+    \node[anchor=north west,text=tCian] at ([xshift=1.0cm,yshift=-1.5cm]current page.north west)
+      {\ttfamily\small // pset 4 \sep presentación ejecutiva};
+    \node[anchor=north west,text=tTxt] at ([xshift=0.95cm,yshift=-2.2cm]current page.north west)
+      {\fontsize{36}{40}\selectfont\bfseries GRANTMATCH};
+    \node[anchor=north west,text=tCian,text width=0.85\paperwidth] at ([xshift=1.0cm,yshift=-3.95cm]current page.north west)
+      {\Large Avisos de financiamiento para investigadores:\\ resultados y recomendación};
+    \draw[tCian,line width=1.4pt,opacity=0.55]
+      ([xshift=1.0cm,yshift=-5.05cm]current page.north west) -- ++(3.0,0) -- ++(0.6,-0.5) -- ++(4.0,0);
+    \fill[tCian] ([xshift=1.0cm,yshift=-5.05cm]current page.north west) circle (2.4pt);
+    \node[anchor=north west] at ([xshift=1.0cm,yshift=-6.25cm]current page.north west)
+      {\begin{minipage}{0.88\paperwidth}
+        {\color{tTxt}\normalsize\bfseries Gabriel Cázares \sep Mateo Ríos \sep Mateo Díaz \sep Yahashua Paredes}\\[6pt]
+        {\color{tGris}\small USFQ \sep Fundamentos de Ciencia de Datos: End to End \sep diciembre de 2026}
+      \end{minipage}};
+    \node[anchor=south west,text width=0.88\paperwidth,align=left]
+      at ([xshift=1.0cm,yshift=0.45cm]current page.south west)
+      {\color{tGris}\footnotesize Continuación del pitch del PSet 1 (Becas con Ruta). Las cifras de aquel pitch eran
+       metas de diseño; las de esta presentación vienen de una \textbf{simulación con datos de 2025}, no de un piloto real.};
+  \end{tikzpicture}
+\end{frame}
+
+%───────────────────── 2. PROBLEMA ─────────────────────
+\begin{frame}{Qué problema resolvimos y para quién}
+  \begin{columns}[T]
+    \begin{column}{0.49\textwidth}
+      \panel{tNara}{0.385\paperwidth}{%
+        {\color{tNara}\ttfamily\small EL INVESTIGADOR}\\[5pt]
+        \small No sabe a qué convocatorias de financiamiento le conviene postular. Revisa fuentes
+        dispersas y \textbf{se le pasan oportunidades} que sí le correspondían.}
+    \end{column}
+    \begin{column}{0.49\textwidth}
+      \panel{tAzul}{0.385\paperwidth}{%
+        {\color{tAzul}\ttfamily\small LA OFICINA DE FONDOS}\\[5pt]
+        \small Hace la misma búsqueda a mano, publicación por publicación, y su regla actual
+        \textbf{casi no avisa}: señala menos de 1 convocatoria por publicación.}
+    \end{column}
+  \end{columns}
+  \vspace{0.35cm}
+  \begin{center}
+    {\color{tCian}\small\textbf{Lo que construimos:} cada mes, el sistema ordena las convocatorias de cada
+    publicación y destaca las 3 más probables.}\\[5pt]
+    \nota{Ajuste de alcance frente al pitch: pasamos de becas de maestría a fondos para investigadores, porque ahí
+    había datos públicos verificables (OpenAlex). La idea es la misma: orientar antes de que se pierda la oportunidad.}
+  \end{center}
+\end{frame}
+
+%───────────────────── 3. QUÉ CAMBIÓ EN LA DECISIÓN ─────────────────────
+\begin{frame}{Qué cambió: de 4 a 88 oportunidades halladas por cada 100}
+  \begin{columns}[T]
+    \begin{column}{0.32\textwidth}
+      \kpi{tNara}{4 de 100}{oportunidades que avisa la\\regla actual}
+    \end{column}
+    \begin{column}{0.32\textwidth}
+      \kpi{tCian}{88 de 100}{oportunidades que avisa\\el modelo}
+    \end{column}
+    \begin{column}{0.32\textwidth}
+      \kpi{tVerde}{11 y 1}{avisos por publicación:\\modelo y regla}
+    \end{column}
+  \end{columns}
+  \vspace{0.1cm}
+  \begin{center}\panel{tCian}{0.72\paperwidth}{%
+    \small \textbf{Antes:} la regla exigía que coincidiera el tema y por eso casi nunca avisaba; de 30\,985 oportunidades
+    reales en 2025 solo señaló 1\,196.\\[3pt]
+    \textbf{Ahora:} el modelo señala 27\,302 y ordena la lista por probabilidad.
+    \textbf{Consecuencia:} la persona deja de buscar a ciegas y empieza por lo más probable.}\end{center}
+  \vspace{0.12cm}
+  \begin{center}\nota{Cifras de la simulación con datos de 2025 (8 350 publicaciones, 13 lotes mensuales).}\end{center}
+\end{frame}
+
+%───────────────────── 4. VALOR ─────────────────────
+\begin{frame}{Cuánto valor generó: USD 397 410 menos en errores (65\,\%)}
+  \begin{columns}[T]
+    \begin{column}{0.55\textwidth}
+      \begin{center}
+        {\color{tCian}\ttfamily\fontsize{30}{32}\selectfont\textbf{USD 397\,410}}\\[2pt]
+        {\color{tTxt}\small de costo de error evitado en 2025 frente a la regla actual}
+      \end{center}
+      \vspace{0.1cm}
+      \renewcommand{\arraystretch}{1.25}
+      \small
+      \begin{tabular}{@{}P{3.6cm}r@{}}
+        \hdr{POLÍTICA} & \hdr{COSTO TOTAL}\\
+        \color{tCian}Con el modelo & \color{tCian}USD 210\,764\\
+        \color{tNara}Regla actual & \color{tNara}USD 608\,174\\
+        \color{tGris}No hacer nada & \color{tGris}USD 619\,700
+      \end{tabular}
+    \end{column}
+    \begin{column}{0.42\textwidth}
+      \panel{tVerde}{0.29\paperwidth}{%
+        {\color{tVerde}\ttfamily\small QUÉ SIGNIFICA}\\[4pt]
+        \footnotesize Cada aviso inútil cuesta tiempo (USD 2) y cada oportunidad perdida cuesta
+        mucho más (USD 20). El modelo avisa bastante más, \textbf{pero pierde casi nada}: 3\,683 oportunidades
+        perdidas frente a 29\,789 con la regla.}
+    \end{column}
+  \end{columns}
+  \vspace{0.12cm}
+  \begin{center}\nota{Los costos USD 2 y USD 20 son \textbf{supuestos nuestros}, no medidos. Con otros valores cambia la cifra.}\end{center}
+\end{frame}
+
+%───────────────────── 5. POR LOTE ─────────────────────
+\begin{frame}{El ahorro se repite en los 13 meses, no es un mes afortunado}
+  \begin{center}
+    \includegraphics[width=0.84\textwidth]{costo_por_lote_oscuro.png}
+  \end{center}
+  \vspace{-0.15cm}
+  \begin{center}
+    {\small El modelo cuesta menos que la regla en \textbf{13 de 13 lotes}, incluido el de datos alterados.}\\
+    \nota{La regla casi no se separa de \emph{no hacer nada} porque casi no avisa. Es una simulación que reordena datos de 2025, no tráfico real.}
+  \end{center}
+\end{frame}
+
+%───────────────────── 6. LO QUE RECIBE LA PERSONA ─────────────────────
+\begin{frame}{Qué recibe la persona: 3 avisos y la lista completa}
+  \begin{columns}[T]
+    \begin{column}{0.49\textwidth}
+      \panel{tCian}{0.385\paperwidth}{%
+        {\color{tCian}\ttfamily\small LOS 3 DESTACADOS}\\[5pt]
+        \small De cada 3 avisos destacados, \textbf{cerca de 1 es correcto} (35\,\%).
+        Con la regla actual es cerca de 1 de cada 4 (26\,\%).\\[3pt]
+        \footnotesize Consecuencia: la persona pierde menos tiempo en avisos que no sirven.}
+    \end{column}
+    \begin{column}{0.49\textwidth}
+      \panel{tNara}{0.385\paperwidth}{%
+        {\color{tNara}\ttfamily\small LA CARGA}\\[5pt]
+        \small El modelo marca \textbf{unos 11 avisos por publicación}. Son demasiados para leerlos uno
+        a uno: por eso se ordenan y solo se destacan 3.\\[3pt]
+        \footnotesize Mucho aviso cansa y la gente deja de abrirlos, incluido el bueno.}
+    \end{column}
+  \end{columns}
+  \vspace{0.3cm}
+  \begin{center}
+    {\color{tRojo}\small\textbf{Ojo:} el ahorro de USD 397\,410 supone mantener visible la lista completa.}\\
+    {\small Si solo se mostraran los 3 destacados, el ahorro baja a USD 138\,880 (22\,\%).}
+  \end{center}
+\end{frame}
+
+%───────────────────── 7. ARQUITECTURA ─────────────────────
+\begin{frame}{Cómo funciona, en un diagrama}
+  \begin{center}
+  \begin{tikzpicture}
+    \node[caja=tAzul]  (a) at (0,0)    {\textbf{1. Datos públicos}\\[1pt]\scriptsize publicaciones y\\convocatorias (OpenAlex)};
+    \node[caja=tAzul]  (b) at (3.55,0) {\textbf{2. Bodega mensual}\\[1pt]\scriptsize se cargan y limpian\\los datos del mes};
+    \node[caja=tCian]  (c) at (7.1,0)  {\textbf{3. El modelo}\\[1pt]\scriptsize puntúa cada\\publicación--convocatoria};
+    \node[caja=tVerde] (d) at (10.65,0){\textbf{4. La persona}\\[1pt]\scriptsize 3 avisos destacados\\+ lista ordenada};
+    \draw[flecha] (a)--(b); \draw[flecha] (b)--(c); \draw[flecha] (c)--(d);
+    \node[caja=tNara] (e) at (3.55,-2.35) {\textbf{Vigilancia mensual}\\[1pt]\scriptsize ¿siguen sirviendo\\el modelo y los datos?};
+    \node[caja=tMora] (f) at (7.1,-2.35)  {\textbf{Persona decide}\\[1pt]\scriptsize reentrenar, pausar\\o volver a la regla};
+    \node[caja=tRojo] (g) at (10.65,-2.35){\textbf{Interruptor}\\[1pt]\scriptsize vuelve a la regla\\simple, sin reiniciar};
+    \draw[punto] (c.south) -- ++(0,-0.35) -| (e.north);
+    \draw[flecha,color=tNara] (e)--(f); \draw[flecha,color=tMora] (f)--(g);
+    \draw[punto] (g.north) -- (d.south);
+  \end{tikzpicture}\\[4pt]
+  \nota{Se ejecuta una vez al mes: la decisión de avisar es semanal, así que no hace falta tiempo real.}
+  \end{center}
+\end{frame}
+
+%───────────────────── 8. VIGILANCIA ─────────────────────
+\begin{frame}{Detectó un lote dañado y una persona frenó el cambio}
+  \begin{columns}[T]
+    \begin{column}{0.49\textwidth}
+      \panel{tNara}{0.385\paperwidth}{%
+        {\color{tNara}\ttfamily\small QUÉ PASÓ}\\[4pt]
+        \footnotesize Alteramos a propósito un lote (texto vacío). El sistema lo \textbf{detectó solo}, lanzó alertas
+        y entrenó un modelo nuevo. Una persona lo \textbf{rechazó}: no mejoraba lo suficiente.}
+    \end{column}
+    \begin{column}{0.49\textwidth}
+      \panel{tVerde}{0.385\paperwidth}{%
+        {\color{tVerde}\ttfamily\small POR QUÉ IMPORTA}\\[4pt]
+        \footnotesize Cambiar de modelo sin una mejora real cuesta y arriesga. Aun con el lote dañado, el modelo
+        costó USD 18\,410 frente a USD 35\,656 de la regla: \textbf{no hubo que improvisar}.}
+    \end{column}
+  \end{columns}
+  \vspace{0.25cm}
+  \begin{center}
+    {\small La calidad de ese lote cayó por debajo del mínimo aceptado (0,27 frente a 0,37).}\\
+    {\small\color{tCian}Consecuencia: los avisos de ese mes se retienen hasta corregir la fuente; un modelo nuevo no arregla datos dañados.}
+  \end{center}
+\end{frame}
+
+%───────────────────── 9. RIESGOS ─────────────────────
+\begin{frame}{Qué riesgos quedan y cómo se vigilan}
+  \small
+  \renewcommand{\arraystretch}{1.25}
+  \begin{tabular}{@{}P{3.7cm}P{4.6cm}P{4.7cm}@{}}
+    \hdr{RIESGO} & \hdr{CÓMO SE VIGILA} & \hdr{QUÉ SE HACE}\\
+    \color{tNara}Un grupo queda desatendido: publicaciones sin país (311) solo detectan 4 de cada 10 oportunidades
+      & Brecha por grupo cada mes; alerta si un grupo grande cae bajo 5 de cada 10
+      & Hoy ya ocurre: una persona revisa esos casos (unos 6 por semana) y se investiga la causa\\[3pt]
+    \color{tNara}Avisos de más cansan a la gente
+      & Avisos por publicación (alerta sobre 15)
+      & Se muestran solo los 3 destacados y se ajusta el umbral\\[3pt]
+    \color{tNara}Datos dañados o distintos
+      & Comparación mensual contra los datos de entrenamiento
+      & Se retiene el lote y se corrige la fuente\\[3pt]
+    \color{tNara}El ahorro no se sostiene
+      & Costo del mes frente a \emph{no hacer nada}
+      & Reentrenar; si falla 2 meses seguidos, volver a la regla
+  \end{tabular}
+\end{frame}
+
+%───────────────────── 10. SEGURIDAD ─────────────────────
+\begin{frame}{Siempre hay una salida y una persona que decide}
+  \begin{columns}[T]
+    \begin{column}{0.49\textwidth}
+      \panel{tRojo}{0.385\paperwidth}{%
+        {\color{tRojo}\ttfamily\small INTERRUPTOR DE RESPALDO}\\[4pt]
+        \footnotesize Con una sola instrucción el servicio vuelve a la regla anterior, sin reiniciarse y sin
+        borrar nada. Probado con el servicio real. \textbf{Costo:} casi no se envían avisos, así que es un
+        modo seguro, no un modo bueno.}
+    \end{column}
+    \begin{column}{0.49\textwidth}
+      \panel{tMora}{0.385\paperwidth}{%
+        {\color{tMora}\ttfamily\small SUPERVISIÓN HUMANA}\\[4pt]
+        \footnotesize Una persona decide si el modelo nuevo reemplaza al actual y revisa cada semana
+        50 avisos destacados más los casos de país desconocido. El aviso es informativo: la decisión de
+        postular es del investigador.}
+    \end{column}
+  \end{columns}
+  \vspace{0.25cm}
+  \begin{center}
+    {\small Se retira el modelo si, 2 meses seguidos y aun reentrenando, deja de ganarle a la regla.}\\
+    \nota{La carga de revisión (6 publicaciones y 50 avisos por semana) es una estimación: hay que validarla con quien la haría.}
+  \end{center}
+\end{frame}
+
+%───────────────────── 11. SALVEDADES ─────────────────────
+\begin{frame}{Lo que todavía no sabemos}
+  \begin{columns}[T]
+    \begin{column}{0.49\textwidth}
+      \panel{tRojo}{0.385\paperwidth}{%
+        {\color{tRojo}\ttfamily\small LOS COSTOS SON SUPUESTOS}\\[3pt]
+        \footnotesize USD 2 por aviso inútil y USD 20 por oportunidad perdida los fijamos nosotros. La cifra
+        de ahorro depende de ellos.}\\[5pt]
+      \panel{tRojo}{0.385\paperwidth}{%
+        {\color{tRojo}\ttfamily\small NO ES TRÁFICO REAL}\\[3pt]
+        \footnotesize La simulación reordena datos de 2025 en 13 meses; nadie recibió un aviso de verdad.}
+    \end{column}
+    \begin{column}{0.49\textwidth}
+      \panel{tNara}{0.385\paperwidth}{%
+        {\color{tNara}\ttfamily\small LA REGLA ES UN LISTÓN BAJO}\\[3pt]
+        \footnotesize La regla actual casi no avisa, por eso es fácil superarla. Contra una búsqueda manual
+        cuidadosa la ventaja podría ser menor.}\\[5pt]
+      \panel{tNara}{0.385\paperwidth}{%
+        {\color{tNara}\ttfamily\small FALTA LA MEDIDA DEL PITCH}\\[3pt]
+        \footnotesize No medimos postulaciones completadas, que era el resultado prometido en el PSet 1.}
+    \end{column}
+  \end{columns}
+\end{frame}
+
+%───────────────────── 12. RECOMENDACIÓN ─────────────────────
+\begin{frame}{Recomendamos ajustar y escalar con un piloto acotado}
+  \begin{columns}[T]
+    \begin{column}{0.46\textwidth}
+      \panel{tCian}{0.355\paperwidth}{%
+        {\color{tCian}\ttfamily\small RECOMENDACIÓN}\\[4pt]
+        \footnotesize \textbf{No retirar y no escalar todavía.} Ajustar y pasar a un piloto con
+        investigadores reales durante unos meses. Si mide bien, escalar; si no, volver a la regla
+        sin perder nada.}
+    \end{column}
+    \begin{column}{0.52\textwidth}
+      {\color{tCian}\ttfamily\small QUÉ SE NECESITA}\\[3pt]
+      \footnotesize
+      \begin{itemize}\setlength\itemsep{1pt}
+        \item \textbf{Un patrocinador} que decida el piloto.
+        \item \textbf{Una persona responsable} de la revisión semanal.
+        \item \textbf{Validar los costos} (USD 2 y USD 20) con usuarios reales.
+        \item \textbf{Medir postulaciones completadas}, la métrica del pitch.
+        \item \textbf{Revisar el grupo de país desconocido} y corregirlo.
+      \end{itemize}
+    \end{column}
+  \end{columns}
+  \vspace{0.1cm}
+  \begin{center}\nota{Se detiene el piloto si suben los avisos descartados o los minutos de orientación (guardarraíl del PSet 1).}\end{center}
+\end{frame}
+
+%───────────────────── ANEXOS ─────────────────────
+\begin{frame}{Anexo A. Costos y supuestos de la cifra de valor}
+  \small
+  \renewcommand{\arraystretch}{1.2}
+  \begin{tabular}{@{}P{3.2cm}rrrr@{}}
+    \hdr{POLÍTICA} & \hdr{AVISOS} & \hdr{ACIERTOS} & \hdr{PERDIDAS} & \hdr{COSTO USD}\\
+    Con el modelo & 95\,854 & 27\,302 & 3\,683 & 210\,764\\
+    Regla actual & 7\,393 & 1\,196 & 29\,789 & 608\,174\\
+    No hacer nada & 0 & 0 & 30\,985 & 619\,700\\
+    Solo 3 destacados & 25\,050 & 8\,590 & 22\,395 & 480\,820
+  \end{tabular}
+  \vspace{0.2cm}
+  \begin{itemize}\footnotesize\setlength\itemsep{1pt}
+    \item Costo = 2 USD por aviso inútil + 20 USD por oportunidad perdida (supuestos, relación 1 a 10).
+    \item Oportunidad real = convocatoria vinculada a la publicación en registros públicos (OpenAlex); 30\,985 en 13 lotes.
+    \item Costo por publicación: USD 25 con el modelo, USD 73 con la regla.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Anexo B. Calidad por grupo}
+  \small
+  \renewcommand{\arraystretch}{1.2}
+  \begin{tabular}{@{}P{5.2cm}rr@{}}
+    \hdr{GRUPO (publicaciones)} & \hdr{OPORT. ENCONTRADAS} & \hdr{PUBLICACIONES}\\
+    Investigador del Sur Global & 95\,\% & 4\,287\\
+    Investigador del Norte Global & 87\,\% & 3\,197\\
+    \color{tRojo}País desconocido & \color{tRojo}39\,\% & \color{tRojo}311\\
+    Con texto disponible & 85\,\% & 6\,544\\
+    Sin texto disponible & 89\,\% & 7\,786
+  \end{tabular}
+  \vspace{0.2cm}
+  \begin{itemize}\footnotesize\setlength\itemsep{1pt}
+    \item El Sur Global recibe más avisos descartables (más carga, pero encuentra casi todo).
+    \item El grupo de país desconocido recibe pocos avisos (27\,\% frente a 58--68\,\%); la causa no está investigada.
+    \item Umbrales de vigilancia: brecha Norte/Sur sobre 0,10 (hoy 0,08) o un grupo de 100+ publicaciones bajo 0,50.
+  \end{itemize}
+\end{frame}
+
+\begin{frame}{Anexo C. Detalle técnico del modelo y la operación}
+  \footnotesize
+  \begin{itemize}\setlength\itemsep{2pt}
+    \item \textbf{Modelo:} gradient boosting de scikit-learn; precisión promedio 0,39 y precision@3 0,35 en 2025 (año no visto). Empata técnicamente con LightGBM.
+    \item \textbf{Umbral de aviso:} 0,0952, elegido para minimizar el costo; con 0,70 (pitch) solo se recuperaría 8\,\% de las oportunidades.
+    \item \textbf{Patrón:} batch mensual; un lote se puntúa en menos de 1 s; la API responde en unos 50 ms por par.
+    \item \textbf{Reentrenamiento:} el challenger reemplaza al champion solo si mejora precision@3 en más de 0,0031 sin bajar la precisión promedio más de 0,0072, y con aprobación humana.
+    \item \textbf{Lote alterado (2025-13D):} deriva PSI 1,38 y 0,99 (umbral 0,25); precisión promedio 0,274 frente al piso 0,370; challenger 0,2777 frente a 0,2741, rechazado.
+    \item \textbf{Infraestructura:} Kestra (orquestación), dbt y Spark sobre Snowflake, MLflow para versiones; Docker Compose.
+  \end{itemize}
+\end{frame}
+
+\end{document}
