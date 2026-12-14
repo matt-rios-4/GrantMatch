@@ -1,0 +1,169 @@
+# [TECH LEAD] Reentrenamiento con aprobación humana (enunciado 7.2). Detalle: docs/reentrenamiento.md
+#   1. entrenar   Histórico + lotes de 2025 con target (menos el lote reservado), mismos hiperparámetros del
+#                 champion, sin tuning. Corrida fase=reentrenamiento y versión nueva con alias `challenger`.
+#   2. comparar   @champion vs @challenger en el mismo lote etiquetado que ninguno vio. Aplica la regla de
+#                 promoción y deja la recomendación en el log (y en la corrida del challenger).
+#   3. Pausa      Una persona aprueba o rechaza desde la UI (botón "Resume" con los dos campos).
+#   4. decidir    Aprobar: mueve el alias `champion` al challenger. Rechazar: el champion queda intacto.
+#                 En ambos casos se registra el motivo.
+# El modelo NUNCA se promueve solo. Tras aprobar, la API lo toma con POST /recargar, sin reconstruir la imagen.
+#
+# Cómo se llama: monitoreo.yml (Rol 3) lo dispara como Subflow con `motivo` y `lote_id` cuando una alerta de
+# desempeño se cumple; el trigger `calendario` (apagado por defecto) lo dispara cada 3 meses de simulación.
+# Antes (una vez): docker build -f batch/Dockerfile -t grantmatch-batch:local .   (la imagen lleva src/reentrenar.py)
+# y ENV_GRANTMATCH_DATA_DIR en el compose: ruta ABSOLUTA en el host de proyecto_final/data (el histórico
+# 2017-2024 y manifest.json viven en data/processed y no van dentro de la imagen).
+id: reentrenamiento
+namespace: grantmatch
+description: Reentrena con los hiperparámetros del champion, compara en un lote etiquetado y espera aprobación humana
+
+labels:
+  pset: "4"
+  rol: tech-lead
+
+# Un ciclo a la vez: dos challengers simultáneos se pisarían el alias.
+concurrency:
+  limit: 1
+  behavior: QUEUE
+
+inputs:
+  - id: motivo
+    type: STRING
+    defaults: "Reentrenamiento manual"
+    displayName: Motivo del disparo (queda en el tag `motivo` de la corrida)
+  - id: lote_id
+    type: STRING
+    defaults: "2025-13D"
+    displayName: Lote que dispara (2025-01 … 2025-12, 2025-13D); fija el reloj para saber qué targets ya llegaron
+    validator: "^2025-(0[1-9]|1[0-2]|13D)$"
+
+variables:
+  # Misma imagen, red y variables que produccion_lotes.yml
+  imagen: grantmatch-batch:local
+  red: grantmatch_default
+
+tasks:
+  - id: entrenar
+    type: io.kestra.plugin.scripts.shell.Commands
+    description: Reentrena y registra el challenger. Output `run_id` y `version` (vars) de la corrida.
+    timeout: PT1H
+    taskRunner:
+      type: io.kestra.plugin.scripts.runner.docker.Docker
+      networkMode: "{{ vars.red }}"   # red del compose: ahí está mlflow:5000
+      pullPolicy: NEVER               # imagen local (batch/Dockerfile)
+      volumes:
+        - "{{ envs.grantmatch_data_dir }}:/app/data:ro"
+    containerImage: "{{ vars.imagen }}"
+    env:
+      SNOWFLAKE_ACCOUNT: "{{ envs.snowflake_account }}"
+      SNOWFLAKE_USER: "{{ envs.snowflake_user }}"
+      SNOWFLAKE_PASSWORD: "{{ envs.snowflake_password }}"
+      SNOWFLAKE_ROLE: "{{ envs.snowflake_role }}"
+      SNOWFLAKE_WAREHOUSE: "{{ envs.snowflake_warehouse }}"
+      SNOWFLAKE_DATABASE: "{{ envs.snowflake_database }}"
+      MLFLOW_TRACKING_URI: "{{ envs.mlflow_tracking_uri }}"
+      MOTIVO: "{{ inputs.motivo }}"
+    commands:
+      - >-
+        cd /app && python -m src.reentrenar entrenar --almacen snowflake --kestra
+        --motivo "$MOTIVO" --lote-disparo "{{ inputs.lote_id }}"
+
+  - id: comparar
+    type: io.kestra.plugin.scripts.shell.Commands
+    description: Champion vs challenger en el lote reservado; el log trae la tabla y la recomendación de la regla.
+    timeout: PT30M
+    taskRunner:
+      type: io.kestra.plugin.scripts.runner.docker.Docker
+      networkMode: "{{ vars.red }}"
+      pullPolicy: NEVER
+      volumes:
+        - "{{ envs.grantmatch_data_dir }}:/app/data:ro"
+    containerImage: "{{ vars.imagen }}"
+    env:
+      SNOWFLAKE_ACCOUNT: "{{ envs.snowflake_account }}"
+      SNOWFLAKE_USER: "{{ envs.snowflake_user }}"
+      SNOWFLAKE_PASSWORD: "{{ envs.snowflake_password }}"
+      SNOWFLAKE_ROLE: "{{ envs.snowflake_role }}"
+      SNOWFLAKE_WAREHOUSE: "{{ envs.snowflake_warehouse }}"
+      SNOWFLAKE_DATABASE: "{{ envs.snowflake_database }}"
+      MLFLOW_TRACKING_URI: "{{ envs.mlflow_tracking_uri }}"
+    commands:
+      - >-
+        cd /app && python -m src.reentrenar comparar --almacen snowflake --kestra
+        --lote "{{ outputs.entrenar.vars.lote_evaluacion }}"
+
+  - id: recomendacion
+    type: io.kestra.plugin.core.log.Log
+    level: WARN
+    message: >-
+      Lote {{ outputs.comparar.vars.lote }} (umbral del champion para ambos): {{ outputs.comparar.vars.resumen }}.
+      {{ outputs.comparar.vars.razones }}.
+      RECOMENDACIÓN DE LA REGLA: {{ outputs.comparar.vars.decision_regla | upper }}.
+      La ejecución queda en pausa: una persona decide con "Resume".
+
+  - id: esperar_aprobacion
+    type: io.kestra.plugin.core.flow.Pause
+    description: Sin pauseDuration espera indefinidamente a una persona (la regla recomienda, no decide).
+    inputs:
+      - id: aprobar
+        type: BOOL
+        defaults: false
+        displayName: ¿Aprobar el challenger como nuevo champion?
+      - id: motivo
+        type: STRING
+        defaults: "Sin comentarios"
+        displayName: Motivo de la decisión
+
+  - id: decidir
+    type: io.kestra.plugin.scripts.shell.Commands
+    description: Aprobar mueve el alias champion al challenger; rechazar lo deja intacto. Siempre registra el motivo.
+    timeout: PT10M
+    taskRunner:
+      type: io.kestra.plugin.scripts.runner.docker.Docker
+      networkMode: "{{ vars.red }}"
+      pullPolicy: NEVER
+    containerImage: "{{ vars.imagen }}"
+    env:
+      MLFLOW_TRACKING_URI: "{{ envs.mlflow_tracking_uri }}"
+      MOTIVO_DECISION: "{{ outputs.esperar_aprobacion.inputs.motivo }}"
+    commands:
+      - >-
+        cd /app && python -m src.reentrenar decidir --kestra
+        {{ outputs.esperar_aprobacion.inputs.aprobar ? '--aprobar' : '--rechazar' }}
+        --motivo "$MOTIVO_DECISION"
+
+  - id: resultado
+    type: io.kestra.plugin.core.log.Log
+    message: >-
+      Decisión humana: {{ outputs.decidir.vars.decision }}.
+      Champion en producción: v{{ outputs.decidir.vars.champion_version }}
+      (anterior: v{{ outputs.decidir.vars.champion_anterior }}).
+      Si cambió, la API lo toma con POST /recargar y se verifica con GET /modelo.
+
+outputs:
+  - id: decision
+    type: STRING
+    value: "{{ outputs.decidir.vars.decision }}"
+  - id: challenger_run_id
+    type: STRING
+    value: "{{ outputs.entrenar.vars.run_id }}"
+
+errors:
+  - id: report_failure
+    type: io.kestra.plugin.core.log.Log
+    level: ERROR
+    message: >-
+      El reentrenamiento ({{ inputs.motivo }}, lote {{ inputs.lote_id }}) falló en la ejecución
+      {{ execution.id }}. El champion no se tocó: solo `decidir` mueve alias. Un challenger a medias se
+      reemplaza al volver a entrenar.
+
+triggers:
+  # Por calendario (enunciado 7.1): cada 3 meses de simulación, aunque no haya alertas. APAGADO por defecto
+  # para que no corra solo; activar quitando `disabled` o con la UI.
+  - id: calendario
+    type: io.kestra.plugin.core.trigger.Schedule
+    disabled: true
+    cron: "0 6 1 */3 *"
+    inputs:
+      motivo: "Calendario: reentrenamiento programado cada 3 lotes"
+      lote_id: "2025-13D"
