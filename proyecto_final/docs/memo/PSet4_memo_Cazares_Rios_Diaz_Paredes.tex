@@ -3,7 +3,7 @@
 %  Fundamentos de Ciencia de Datos: End to End - USFQ
 %  Compilar con:  ./build.sh pset4   (tectonic; ver build.sh)
 %  Figuras: figuras_pset4/*; anexos: memos de PSets 1-3 (PDF en ../) incluidos página a página.
-%  Cifras: ensayo real en Kestra + Snowflake (13-14 dic 2026, docs/ensayo_real.md). Quedan [[VIDEO]] y, opcional, una captura de pantalla de CI.
+%  Cifras: ensayo real en Kestra + Snowflake (13-14 dic 2026, docs/ensayo_real.md). Queda, opcional, una captura de pantalla de CI.
 % ============================================================
 \documentclass[11pt,a4paper]{article}
 
@@ -76,7 +76,7 @@
                           & Yahashua Paredes\\[0.4cm]
     \textbf{Semestre:}    & Primer Semestre 2026-2027\\[0.4cm]
     \textbf{Fecha:}       & 14 de diciembre de 2026\\[0.4cm]
-    \textbf{Video de la demo:} & \pendiente{[[VIDEO]]}\\
+    \textbf{Video de la demo:} & \url{https://www.youtube.com/watch?v=I96S7IH_Ofs}\\
   \end{tabular}
   \vfill
   {\small Quito, Ecuador}
@@ -92,7 +92,7 @@ de negocio (esta última, de la simulación local: el ensayo no la re-midió). E
 la alerta y el reentrenamiento, y el challenger fue rechazado por la regla de promoción y por la persona que
 aprueba. El ensayo también destapó dos hallazgos: un defecto de orden de filas que producía PSI falsos y los
 empates en p@3 que disparan reentrenamientos espurios (§\ref{sec:sim}). Código: \href{https://github.com/matt-rios-4/GrantMatch/tree/main/proyecto_final}{\cod{github.com/matt-rios-4/GrantMatch}} (\cod{proyecto\_final/}).
-Video de la demo: \pendiente{[[VIDEO]]}. % pendiente: enlace del video (máx. 7 min), lo graba Gabriel.
+Video de la demo (5:18): \url{https://www.youtube.com/watch?v=I96S7IH_Ofs}.
 
 %───────────────────────────────────────────────────────────────
 \section{Problema y formulación}
@@ -500,8 +500,8 @@ costo: es el modo seguro (la regla alerta $\sim$0,5 pares por publicación, reca
 \cod{POST /respaldo} con token de administración la activa sin reiniciar (401 sin token, 503 si no hay token
 configurado). Demostración (\cod{docs/evidencia\_respaldo.md}, API con uvicorn y token): \cod{POST /respaldo} sin token $\to$ 401; con token, el mismo par alertado por el modelo
 con $p=0{,}287$ pasa a \cod{no\_alertar} con la regla, \cod{/salud} marca \cod{respaldo: true}, y al desactivarlo vuelve a 0,287 con la versión 1. En el ensayo con el compose
-se probó el mismo mecanismo con \cod{GRANTMATCH\_RESPALDO=1} (\cod{/modelo} devuelve \cod{regla}, \cod{respaldo: true}; al quitarla vuelve la v1); \cod{POST /respaldo} no pudo
-repetirse allí por falta de \cod{GRANTMATCH\_TOKEN\_ADMIN} en el \cod{.env}, pendiente para el video.
+se probó el mismo mecanismo con \cod{GRANTMATCH\_RESPALDO=1} (\cod{/modelo} devuelve \cod{regla}, \cod{respaldo: true}; al quitarla vuelve la v1); y en el video de la demo
+\cod{POST /respaldo} con token sobre el compose da \cod{regla}, \cod{no\_alertar}, \cod{respaldo: true} y, al apagarlo, vuelve la v1 con \cod{alertar}.
 
 \textbf{Supervisión humana: cambió.} El modelo alerta $\sim$11,6 pares por publicación (unos 7\,000 avisos al mes) y las probabilidades se concentran entre 0,2 y 0,4: ``revisar todo
 caso dudoso'' y $p\ge0{,}70$ (8\,\% de recall) dejaron de ser viables. Ahora: revisión completa de las
@@ -573,7 +573,7 @@ alerta solo aproxima. Por eso la recomendación es \emph{ajustar y escalar con u
   \item \textbf{La regla base casi no alerta} (recall 0,04): ganarle es fácil; no hay una comparación con un proceso humano real.
   \item \textbf{Umbral de deriva calibrado sobre la misma simulación} (k = 6 y 3, PSI nulo, 7,5\,\% de fuera de rango): con 12 meses y un solo evento inducido, el 100\,\% de detección del lote alterado no es una estimación de la sensibilidad real.
   \item \textbf{Datos de entrenamiento}: el ensayo reproduce la OBT de 261\,633 filas con una ingesta parcial a propósito (1 partición de works), pero no las 1\,882\,074 del PSet 3; la hipótesis es la carga más amplia de works del PSet 2, sin probar (§3). Hiperparámetros tuneados en una submuestra del 20\,\%.
-  \item \textbf{Simulación}: lotes = test reordenado; \cod{2025-13D} es sintético y la regla y el top-3 no se re-midieron en el ensayo. \textbf{Token de administración} ausente en el \cod{.env} del ensayo: \cod{POST /respaldo} y \cod{/recargar} se probaron por variable de entorno y reinicio, no con token en el compose.
+  \item \textbf{Simulación}: lotes = test reordenado; \cod{2025-13D} es sintético y la regla y el top-3 no se re-midieron en el ensayo. El ensayo corrió sin token de administración (respaldo por variable de entorno); \cod{POST /respaldo} y \cod{/recargar} con token se demostraron después, en el video.
   \item \textbf{Empates en p@3} (hallazgo 2, §7): $\sim$75\,\% de los pares de una publicación empatan, el desempate depende del orden y el ruido (0,005--0,0075) supera el umbral de promoción (0,0031); causó 2 alertas Altas falsas y reentrenamientos espurios. No se corrigió.
   \item \textbf{Un grupo con recall 0,386} (país desconocido) sin causa investigada; champion y challenger son indistinguibles en calidad (la elección fue por despliegue).
 \end{itemize}
