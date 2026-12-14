@@ -78,7 +78,8 @@ local function guion()
   esperar(2)
   term = hs.application.get("Terminal"):mainWindow()
   term:focus(); term:setFrame({ x = marco.x, y = marco.y + 76, w = marco.w, h = marco.h - 76 })
-  for _ = 1, 7 do hs.eventtap.keyStroke({ "cmd" }, "="); esperar(0.2) end
+  local terminal = hs.application.get("Terminal")
+  for _ = 1, 6 do terminal:selectMenuItem({ "Visualización", "Más grande" }); esperar(0.2) end
   hs.application.get("Google Chrome"):mainWindow():setFrame({ x = marco.x, y = marco.y + 76, w = marco.w, h = marco.h - 76 })
   esperar(1)
 
@@ -151,6 +152,7 @@ local function guion()
   subtitulo("GrantMatch · PSet 4 · Cazares, Ríos, Díaz, Paredes")
   esperar(4)
   cap:delete()
+  hs.application.get("Terminal"):selectMenuItem({ "Visualización", "Tamaño de letra predeterminado" })
 end
 
 D.hotkey = hs.hotkey.bind({ "ctrl", "alt", "cmd" }, "q", function()
@@ -160,6 +162,7 @@ co = coroutine.create(function()
   local ok, err = pcall(guion)
   if not ok and not tostring(err):find("abortado") then print(err); hs.alert.show(tostring(err), 8) end
   D.hotkey:delete()
+  local fin = io.open("/tmp/grantmatch_demo_fin", "w"); if fin then fin:write("fin\n"); fin:close() end
 end)
 hs.alert.show("Demo en 3 s", 2)
 table.insert(D.timers, hs.timer.doAfter(3, function() coroutine.resume(co) end))
