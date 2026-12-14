@@ -1,0 +1,78 @@
+# [ROL 1] Un paso de la simulación de producción: un lote = una ejecución.
+#   1. Lee el lote de PROD.LOTES.
+#   2. Lo puntúa en batch con src/prediccion.py (la misma función de la API) y guarda PROD.PREDICCIONES.
+#   3. Une a sus predicciones los targets que ya llegaron en la fecha de este lote (PROD.EVALUACION).
+#
+# Antes (una vez):
+#   docker build -f batch/Dockerfile -t grantmatch-batch:local .
+#   python -m src.lotes --snowflake
+# Los 13 lotes seguidos: flow produccion_simulacion.
+# monitoreo.yml puede dispararse al terminar este flow y leer el output `lote_id`.
+id: produccion_lotes
+namespace: grantmatch
+description: Predice un lote en batch, guarda las predicciones y une los targets disponibles
+
+labels:
+  pset: "4"
+  rol: datos
+
+# Un lote a la vez: dos ejecuciones simultáneas podrían duplicar filas.
+concurrency:
+  limit: 1
+  behavior: QUEUE
+
+inputs:
+  - id: lote_id
+    type: SELECT
+    displayName: Lote a procesar
+    values: ["2025-01", "2025-02", "2025-03", "2025-04", "2025-05", "2025-06", "2025-07", "2025-08", "2025-09", "2025-10", "2025-11", "2025-12", "2025-13D"]
+  - id: forzar
+    type: BOOL
+    defaults: false
+    displayName: Re-puntuar aunque el lote ya tenga predicciones
+  - id: respaldo
+    type: BOOL
+    defaults: false
+    displayName: Usar la regla de negocio en vez del modelo (interruptor de respaldo)
+
+tasks:
+  - id: puntuar_y_unir
+    type: io.kestra.plugin.scripts.shell.Commands
+    timeout: PT1H
+    retry:
+      type: exponential
+      interval: PT30S
+      delayFactor: 2.0
+      maxInterval: PT5M
+      maxAttempts: 3
+    taskRunner:
+      type: io.kestra.plugin.scripts.runner.docker.Docker
+      networkMode: grantmatch_default   # red del compose: ahí está mlflow:5000
+      pullPolicy: NEVER                 # imagen local (batch/Dockerfile)
+    containerImage: grantmatch-batch:local
+    env:
+      SNOWFLAKE_ACCOUNT: "{{ envs.snowflake_account }}"
+      SNOWFLAKE_USER: "{{ envs.snowflake_user }}"
+      SNOWFLAKE_PASSWORD: "{{ envs.snowflake_password }}"
+      SNOWFLAKE_ROLE: "{{ envs.snowflake_role }}"
+      SNOWFLAKE_WAREHOUSE: "{{ envs.snowflake_warehouse }}"
+      SNOWFLAKE_DATABASE: "{{ envs.snowflake_database }}"
+      MLFLOW_TRACKING_URI: "{{ envs.mlflow_tracking_uri }}"
+      GRANTMATCH_RESPALDO: "{{ inputs.respaldo ? '1' : '0' }}"
+    commands:
+      - >-
+        cd /app && python -m src.produccion puntuar --destino snowflake --exigir-modelo
+        --lote "{{ inputs.lote_id }}" {{ inputs.forzar ? '--forzar' : '' }}
+
+outputs:
+  - id: lote_id
+    type: STRING
+    value: "{{ inputs.lote_id }}"
+
+errors:
+  - id: report_failure
+    type: io.kestra.plugin.core.log.Log
+    level: ERROR
+    message: >-
+      El lote {{ inputs.lote_id }} falló en la ejecución {{ execution.id }}.
+      Re-ejecutar es seguro: las predicciones se escriben en una sola transacción.

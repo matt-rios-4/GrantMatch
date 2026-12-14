@@ -1,13 +1,26 @@
-# Kestra (ROL 1)
+# Kestra
+
 UI: http://localhost:8080 (usuario y clave en `KESTRA_USER` / `KESTRA_PASSWORD` del `.env`).
-Los `.yml` de `kestra/flows/` los importa el servicio `kestra-deploy` del compose (namespace `pset2`) en cada `docker compose up`; tras editar uno: `docker compose up kestra-deploy`.
-Credenciales en los flows: `{{ envs.snowflake_user }}`, `{{ envs.snowflake_password }}`, … (nunca hardcodear).
+Los `.yml` de esta carpeta los importa el servicio `kestra-deploy` del compose (namespace `grantmatch`) en cada `docker compose up`; tras editar uno: `docker compose up kestra-deploy`.
+Credenciales en los flows: `{{ envs.snowflake_user }}`, `{{ envs.snowflake_password }}`, … (nunca en el código).
 
 | Flow | Qué hace |
 |---|---|
-| `00_smoke_test_snowflake.yml` | Comprueba la conexión a Snowflake |
-| `01_ingest_openalex_bronze.yml` | OpenAlex S3 → BRONZE (`COPY INTO`) → `dbt build` → OBT de Spark. Trigger diario, works incremental por watermark, retry exponencial, backfill por rango y `concurrency: 1` |
+| `smoke_snowflake.yml` | Comprueba la conexión a Snowflake |
+| `ingesta.yml` | OpenAlex S3 → BRONZE (`COPY INTO`) → `dbt build` → OBT de Spark. Trigger diario, works incremental por watermark, retry exponencial, backfill por rango y `concurrency: 1` |
+| `produccion_lotes.yml` | Un lote: lo lee de `PROD.LOTES`, predice, guarda en `PROD.PREDICCIONES` y une los targets que ya llegaron (`PROD.EVALUACION`) |
+| `produccion_simulacion.yml` | Los 13 lotes en orden (una ejecución de `produccion_lotes` por lote) y el cierre |
 
-Detalle en [docs/ingesta_kestra.md](../docs/ingesta_kestra.md).
+Detalle de la ingesta en [docs/ingesta_kestra.md](../docs/ingesta_kestra.md).
 
-Nombra los archivos `NN_<id>.yml`. La sincronización por `micronaut.io.watch` se quitó: en Kestra 1.3 no cargaba los flows y escribía copias (`main_*.yml`, `NN_pset2_*.yml`) en esta carpeta; `.gitignore` las sigue excluyendo por si alguien la reactiva.
+## Antes de la simulación (una vez)
+
+```bash
+# 1) Crear las tablas PROD: ejecutar sql/produccion.sql en un worksheet de Snowflake
+# 2) Cargar los lotes (necesita data/processed/pares_test.parquet)
+python -m src.lotes --snowflake
+# 3) Construir la imagen del flujo batch
+docker build -f batch/Dockerfile -t grantmatch-batch:local .
+```
+
+El champion debe estar en el registry del MLflow del compose (ver `VOL_MLFLOW_*` en `.env.example`).

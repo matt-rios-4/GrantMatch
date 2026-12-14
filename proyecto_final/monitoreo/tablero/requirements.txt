@@ -1,0 +1,19 @@
+# Rol 3: imagen del tablero y del monitoreo por lote. Mismas versiones que requirements.txt del proyecto.
+# PROD.LOTES no trae coseno_embeddings (el Rol 1 guarda columnas crudas), así que el monitoreo lo calcula
+# con el mismo src/texto.py del modelo: hacen falta sentence-transformers y torch (CPU, ver Dockerfile).
+pandas==2.2.3
+numpy==1.26.4
+scipy==1.14.1
+scikit-learn==1.5.2
+pyarrow==17.0.0
+python-dotenv==1.0.1
+requests==2.32.3
+mlflow==2.17.2
+sqlalchemy==2.0.36
+streamlit==1.40.2
+altair==5.4.1
+sentence-transformers==3.4.1
+transformers==4.49.0
+snowflake-connector-python[pandas]==3.12.3
+cryptography==43.0.3  # pyOpenSSL 24 (lo que pide el conector) rompe con cryptography ≥ 44
+pyopenssl==24.2.1
