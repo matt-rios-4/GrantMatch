@@ -1,10 +1,10 @@
 # Ingesta con Kestra (Rol 1)
 
-Flow: [`kestra/flows/01_ingest_openalex_bronze.yml`](../kestra/flows/01_ingest_openalex_bronze.yml), namespace `pset2`, id `ingest_openalex_bronze`.
+Flow: [`kestra/ingesta.yml`](../kestra/ingesta.yml), namespace `grantmatch`, id `ingest_openalex_bronze`.
 
 ```
 S3 público de OpenAlex ──COPY INTO──▶ BRONZE.RAW_OPENALEX_* ──▶ dbt build (SILVER, GOLD) ──▶ Spark (OBT)
-   (Parquet, sin credenciales)          (registro original en RAW)     contenedor pset2-dbt          pset2-spark-master
+   (Parquet, sin credenciales)          (registro original en RAW)     contenedor grantmatch-dbt          grantmatch-spark-master
 ```
 
 ## Fuente y granularidad
