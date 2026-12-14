@@ -154,4 +154,5 @@ mlruns/
 # ============================================================
 !proyecto_final/docs/*.csv
 !proyecto_final/tests/fixtures/**
-!proyecto_final/monitoreo/referencia.parquet
+!proyecto_final/monitoreo/referencia.json
+!proyecto_final/monitoreo/referencia_desempeno.json

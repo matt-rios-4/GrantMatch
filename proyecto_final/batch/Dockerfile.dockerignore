@@ -1,4 +1,7 @@
 **
 !requirements.txt
 !src/**
+!tests/fixtures/modelo/MLmodel
+!tests/fixtures/modelo/input_example.json
+!tests/fixtures/champion.json
 **/__pycache__

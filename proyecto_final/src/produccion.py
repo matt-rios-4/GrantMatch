@@ -3,6 +3,7 @@
     python -m src.produccion puntuar --lote 2025-01        # predice el lote y une los targets que ya llegaron
     python -m src.produccion unir --hasta 2026-02-01       # cierre: targets disponibles a esa fecha
     python -m src.produccion simular                       # los 13 lotes en orden y el cierre
+    (puntuar y simular aceptan --exigir-modelo: falla si el modelo cae al respaldo sin GRANTMATCH_RESPALDO=1)
     python -m src.produccion exportar                      # docs/predicciones.csv
 
 `--destino snowflake|local` (por defecto snowflake si hay SNOWFLAKE_ACCOUNT). El destino local guarda en
@@ -15,6 +16,7 @@ predicciones (tabla PROD.EVALUACION) solo cuando el reloj alcanza `fecha_target_
 """
 import argparse
 import json
+import logging
 import os
 import time
 import uuid
@@ -37,6 +39,7 @@ COLUMNAS_EVALUACION = [
     "id_prediccion", "lote_id", "work_key", "award_key", "label", "fecha_target_disponible", "ts_union",
 ]
 TAMANO_BLOQUE = 5000
+log = logging.getLogger("grantmatch.produccion")
 
 
 def _ahora() -> datetime:
@@ -253,6 +256,22 @@ def unir_targets(almacen, hasta, *, retraso_lotes: int = C.RETRASO_TARGET_LOTES)
     return unidos
 
 
+def verificar_modelo(info, exigir: bool = False) -> None:
+    """El respaldo nunca pasa en silencio: WARNING siempre y, con `exigir`, error si nadie lo pidió.
+
+    Pedirlo es poner GRANTMATCH_RESPALDO=1 (el interruptor). Si `cargar_modelo` cayó solo al respaldo
+    porque el registry falló, una simulación con `exigir` se detiene en vez de puntuar 13 lotes con la regla.
+    """
+    if not info.respaldo:
+        return
+    pedido = os.getenv(C.VAR_RESPALDO) == "1"
+    log.warning("Se puntúa con el RESPALDO (regla de negocio), no con el modelo del registry (%s)",
+                "pedido con GRANTMATCH_RESPALDO=1" if pedido else "caída automática por fallo de carga")
+    if exigir and not pedido:
+        raise SystemExit("--exigir-modelo: cargar_modelo cayó al respaldo sin que GRANTMATCH_RESPALDO=1 lo pidiera; "
+                         "revisa el registry de MLflow y GRANTMATCH_MODELO_URI")
+
+
 def fecha_de_cierre() -> pd.Timestamp:
     """Fecha en la que ya llegó el target del último lote."""
     return L.fecha_de_lote(L.ORDEN_LOTES[-1]) + pd.DateOffset(months=C.RETRASO_TARGET_LOTES)
@@ -293,12 +312,15 @@ def main(argv=None) -> None:
     p = sub.add_parser("puntuar", parents=[comun])
     p.add_argument("--lote", required=True, choices=L.ORDEN_LOTES)
     p.add_argument("--forzar", action="store_true")
+    p.add_argument("--exigir-modelo", action="store_true", help="falla si el modelo cae al respaldo sin pedirlo")
     p = sub.add_parser("simular", parents=[comun])
     p.add_argument("--forzar", action="store_true")
+    p.add_argument("--exigir-modelo", action="store_true", help="falla si el modelo cae al respaldo sin pedirlo")
     p = sub.add_parser("unir", parents=[comun])
     p.add_argument("--hasta", help="fecha del reloj (por defecto, el cierre de la simulación)")
     sub.add_parser("exportar", parents=[comun])
     args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
 
     almacen = _almacen(args.destino)
     if args.orden == "unir":
@@ -310,6 +332,7 @@ def main(argv=None) -> None:
 
         modelo, info = prediccion.cargar_modelo()
         print(f"modelo: {info.nombre} v{info.version} (respaldo={info.respaldo})")
+        verificar_modelo(info, args.exigir_modelo)
         if args.orden == "puntuar":
             procesar_lote(almacen, args.lote, prediccion.predecir, modelo, info, forzar=args.forzar)
         else:
