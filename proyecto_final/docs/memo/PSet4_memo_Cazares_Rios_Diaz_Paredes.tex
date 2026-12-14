@@ -2,7 +2,7 @@
 %  PSet 4 - GrantMatch: documento técnico del proyecto final
 %  Fundamentos de Ciencia de Datos: End to End - USFQ
 %  Compilar con:  ./build.sh pset4   (tectonic; ver build.sh)
-%  Figuras: figuras_pset4/*; anexos: memos de PSets 1-3 (PDF en ../) incluidos página a página.
+%  Figuras: figuras_pset4/*.
 %  Cifras: ensayo real en Kestra + Snowflake (13-14 dic 2026, docs/ensayo_real.md). Queda, opcional, una captura de pantalla de CI.
 % ============================================================
 \documentclass[11pt,a4paper]{article}
@@ -203,7 +203,7 @@ La hipótesis (más particiones de works) no se probó: el ensayo demuestra el f
 %───────────────────────────────────────────────────────────────
 \section{Modelado}
 
-\textbf{Hallazgos del EDA que cambiaron el experimento} (detalle en el memo del PSet 3, Anexo~C).
+\textbf{Hallazgos del EDA que cambiaron el experimento} (detalle en el memo del PSet 3, \cod{docs/historial/}).
 
 \begin{center}
 \renewcommand{\arraystretch}{1.02}\footnotesize
@@ -584,18 +584,4 @@ semanal de 50 avisos y medir la carga. (5) Evaluar un reordenamiento híbrido co
 (en 300 publicaciones, el LLM zero-shot tuvo AP 0,486 frente a 0,421 de LightGBM). (6) Recalibrar $k$ con meses reales.
 
 \label{finbody}
-\clearpage
-\appendix
-\section*{Anexos}
-\addcontentsline{toc}{section}{Anexos}
-\begin{itemize}[leftmargin=*]
-  \item Anexo A: memo del PSet 1 (Becas con Ruta, 5 páginas).
-  \item Anexo B: memo del PSet 2 (pipeline ELT, 9 páginas).
-  \item Anexo C: memo del PSet 3 (experimentación y modelo, 12 páginas).
-\end{itemize}
-
-\newgeometry{margin=0pt,top=0pt,bottom=0pt}
-\incluirpdf{PSet1_memo_Cazares_Rios_Diaz_Paredes.pdf}{5}
-\incluirpdf{PSet2_memo_Cazares_Rios_Diaz_Paredes.pdf}{9}
-\incluirpdf{PSet3_memo_Cazares_Rios_Diaz_Paredes.pdf}{12}
 \end{document}
