@@ -99,7 +99,7 @@ Video de la demo (5:18): \url{https://www.youtube.com/watch?v=I96S7IH_Ofs}.
 
 La formulación evolucionó de \emph{Becas con Ruta} (PSet 1, etiquetas de orientadores por recolectar) a
 \emph{GrantMatch}: el historial de financiamiento de OpenAlex es la verdad de terreno (PSet 2), con la acción
-y el umbral reescritos con costos explícitos (PSet 3). Los cambios están en el Anexo~D.
+y el umbral reescritos con costos explícitos (PSet 3). Los cambios están en \cod{docs/cambios.md} del repositorio.
 
 \begin{center}
 \renewcommand{\arraystretch}{1.05}\footnotesize
@@ -592,40 +592,10 @@ semanal de 50 avisos y medir la carga. (5) Evaluar un reordenamiento híbrido co
   \item Anexo A: memo del PSet 1 (Becas con Ruta, 5 páginas).
   \item Anexo B: memo del PSet 2 (pipeline ELT, 9 páginas).
   \item Anexo C: memo del PSet 3 (experimentación y modelo, 12 páginas).
-  \item Anexo D: \cod{docs/cambios.md}, registro de cambios respecto a los PSets 1 a 3 (al final).
 \end{itemize}
 
 \newgeometry{margin=0pt,top=0pt,bottom=0pt}
 \incluirpdf{PSet1_memo_Cazares_Rios_Diaz_Paredes.pdf}{5}
 \incluirpdf{PSet2_memo_Cazares_Rios_Diaz_Paredes.pdf}{9}
 \incluirpdf{PSet3_memo_Cazares_Rios_Diaz_Paredes.pdf}{12}
-\clearpage
-\restoregeometry
-\pagestyle{fancy}
-\section*{Anexo D: registro de cambios (\cod{docs/cambios.md})}
-\footnotesize\sloppy
-% TODO-REAL: copiar la retroalimentación real de D2L de los PSets 1-3 en docs/cambios.md y en esta tabla.
-\textbf{Observaciones de la calificación.}
-
-\begin{tabularx}{\textwidth}{l Y Y Y}
-\toprule \textbf{PSet} & \textbf{Observación} & \textbf{Qué cambiamos} & \textbf{Archivo}\\ \midrule
-1 & \pend{pendiente: copiar la retroalimentación de D2L} & & \\
-2 & \pend{pendiente} & & \\
-3 & \pend{pendiente} & & \\
-\bottomrule
-\end{tabularx}
-
-\medskip\textbf{Decisiones actualizadas.}
-
-\begin{tabularx}{\textwidth}{L{1.9cm}Y Y Y L{2.1cm}}
-\toprule \textbf{Decisión} & \textbf{Antes} & \textbf{Ahora} & \textbf{Por qué} & \textbf{Dónde}\\ \midrule
-Fuente de datos & Snowflake (cuenta de prueba del PSet 2) & Snowflake, cuenta nueva (\cod{PSET2\_DB}), ensayo del 13--14 dic.\ 2026 & La cuenta de prueba venció & \cod{README.md}, \cod{.env.example}\\\addlinespace[4pt]
-Base del modelo & OBT del memo del PSet 2 (1\,882\,074 pares, 4-oct) & Snapshot \cod{obt\_award\_work\_full.csv} (261\,633 pares, sha256 \cod{ef2b4387…}, 23-oct) & Es con lo que se entrenó y evaluó el champion; los 28\,792 positivos de 2025 son los del test. El ensayo reproduce las 261\,633 de punta a punta con ingesta parcial; las 1\,882\,074 del PSet 3 quedan como limitación & \cod{docs/decision\_modelo.md}, memo\\\addlinespace[4pt]
-Estructura del repo & \cod{pset\_2/}, \cod{pset\_3/} separados & Un solo proyecto en \cod{proyecto\_final/} & Lo pide el PSet 4 & Todo el repo\\\addlinespace[4pt]
-Umbral y juicio humano & PSet 1: top-3 por persona y semana y $p\ge0{,}70$; el orientador revisa todo caso dudoso & Umbral de costo 0,0952 ($\sim$11,6 alertas por publicación, recall 0,88); el top-3 es la presentación; el humano revisa publicaciones sin país, una muestra semanal de 50 avisos y los lotes retenidos; aprueba cada promoción & Con $p\ge0{,}70$ solo se recupera el 8\,\% de los positivos y $\sim$7\,000 avisos al mes no se revisan & \cod{docs/criterio\_retirada.md} §8.5\\\addlinespace[4pt]
-Patrón de despliegue & PSet 1: revisión semanal, sin patrón definido & Batch (lote mensual de snapshot, revisión semanal); la API queda para consultas puntuales & Tolera 7 días y los datos cambian $\sim$1 vez al mes & \cod{docs/despliegue.md}\\\addlinespace[4pt]
-Línea base de negocio & Regla evaluada por ranking (p@3) & Además, la regla como \emph{decisión} y no hacer nada, con FP = USD 2 y FN = USD 20 & El enunciado pide la métrica de negocio por lote; la regla apenas alerta ($\sim$0,5 por publicación) & \cod{src/negocio.py}, \cod{notebooks/08\_resultado\_negocio.ipynb}\\
-\bottomrule
-\end{tabularx}
-
 \end{document}
