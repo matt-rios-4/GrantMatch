@@ -143,7 +143,16 @@ target). El error lo sufre el **investigador** (la publicación es su perfil), a
 
 **Cómo se juzga una brecha:** con el **recall** (el falso negativo es el error que nadie ve); solo en grupos con
 ≥ 100 publicaciones y ≥ 50 positivos (con 100 publicaciones, el se de la p@3 es ≈ √(p(1−p)/(3n)) ≈ 0.028); y
-cuenta si supera 2 errores estándar de una diferencia de proporciones. Hay al menos una brecha mayor que el ruido: pasa a ser condición de retirada por grupo (§8.3).
+cuenta si supera 2 errores estándar de una diferencia de proporciones.
+
+**Lectura de los datos:**
+
+- **Región del investigador:** el recall más bajo es el de **Norte Global** (86.6 %) frente a Sur Global (94.7 %), una brecha mayor que el ruido (2·se = 0.007). A cambio, Sur Global recibe más avisos que no le sirven: falsas alarmas en el 61.4 % de sus pares no pertinentes, contra 50.4 %. No es un grupo mejor tratado: paga con fatiga de alertas lo que gana en recall.
+- **Con o sin texto:** el recall más bajo es el de **Con texto** (84.6 %) frente a Sin texto (89.2 %), una brecha mayor que el ruido (2·se = 0.012). A cambio, Sin texto recibe más avisos que no le sirven: falsas alarmas en el 65.0 % de sus pares no pertinentes, contra 19.7 %. No es un grupo mejor tratado: paga con fatiga de alertas lo que gana en recall.
+- **Dominio:** el recall más bajo es el de **Social Sciences** (86.6 %) frente a Life Sciences (91.8 %), una brecha mayor que el ruido (2·se = 0.020).
+- **Sin dato de región del investigador (311 publicaciones):** recall de **38.6 %**, contra 86.6 % del peor grupo con dato. No es una población sino un dato que falta, y por eso no se juzga como brecha, pero el error cae sobre personas: sin países de los autores, la feature `pais_funder_en_autores` vale 0 siempre, y el modelo pierde una de sus señales más fuertes. Es el grupo al que más le falla GrantMatch, y nadie lo ve en el promedio.
+
+Las brechas significativas pasan a ser condición de retirada por grupo (§8.3), vigiladas en la dirección en que aparecieron, junto con el recall de las publicaciones sin país.
 
 **8.2 Quién paga cada error:**
 

@@ -466,3 +466,19 @@ def test_psi_de_faltantes_es_un_bin_propio():
     assert info["faltantes"] > 0.7 and t["psi"] > D.PSI_ALERTA and t["alerta"]
     sin_cambio = D.pruebas(r, _feats(2_000, 2)).set_index("feature").loc["coseno_embeddings"]
     assert not sin_cambio["alerta"]
+
+
+def test_conclusion_de_subgrupos_dice_la_direccion_y_el_grupo_sin_dato():
+    from monitoreo import reporte as Rp
+
+    sub = pd.DataFrame({
+        "subgrupo": ["region_investigador"] * 3,
+        "grupo": ["Sur Global", "Norte Global", "Desconocido"],
+        "publicaciones": [4000, 3000, 300], "positivos": [14000, 13000, 1200],
+        "recall": [0.95, 0.87, 0.39], "tasa_fp": [0.61, 0.50, 0.24],
+        "suficiente": [True, True, True], "brecha_recall": [0.08] * 3, "brecha_2se": [0.007] * 3,
+        "brecha_significativa": [True] * 3})
+    texto = Rp.conclusion_subgrupos(sub)
+    assert "el recall más bajo es el de **Norte Global**" in texto      # la dirección real, no la supuesta
+    assert "Sur Global recibe más avisos que no le sirven" in texto      # lo que paga a cambio
+    assert "Sin dato de región del investigador" in texto and "39.0 %" in texto
