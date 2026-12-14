@@ -60,13 +60,24 @@ def _conexion():
     )
 
 
+ORDEN_PARES = " order by lote_id, work_key, award_key"
+
+
+def consulta(tabla: str, lote_ids: list[str] | None = None) -> tuple[str, list[str] | None]:
+    """SQL de lectura. Las tablas por par llevan ORDER BY: Snowflake no garantiza orden y el monitoreo alinea
+    LOTES con PREDICCIONES por posición (publicaciones únicas del PSI), igual que src/produccion.py."""
+    sql, params = f"select * from {tabla}", None
+    if lote_ids:
+        sql += " where lote_id in (" + ",".join(["%s"] * len(lote_ids)) + ")"
+        params = lote_ids
+    if tabla in POR_LOTE:
+        sql += ORDEN_PARES
+    return sql, params
+
+
 def leer(tabla: str, lote_ids: list[str] | None = None) -> pd.DataFrame:
     if usar_snowflake():
-        sql = f"select * from {tabla}"
-        params = None
-        if lote_ids:
-            sql += " where lote_id in (" + ",".join(["%s"] * len(lote_ids)) + ")"
-            params = lote_ids
+        sql, params = consulta(tabla, lote_ids)
         with _conexion() as con:
             df = pd.read_sql(sql, con, params=params)
         df.columns = [c.lower() for c in df.columns]
